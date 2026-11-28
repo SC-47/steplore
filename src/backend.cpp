@@ -14,7 +14,7 @@ const int kSpeedCount = sizeof(kSpeeds) / sizeof(kSpeeds[0]);
 
 // How the settings file names each language, in the order of
 // Backend::Language, so reordering the languages keeps what was picked.
-const QStringList kLanguageKeys{"csharp", "python", "rust", "typescript", "javascript"};
+const QStringList kLanguageKeys{"csharp", "python", "typescript", "javascript", "rust"};
 
 // Records an algorithm's run. The algorithm works on `a` and calls step() at
 // every moment worth showing; `state` is how each position looks between
@@ -272,6 +272,10 @@ void Backend::cycleLanguage(int by) {
     setLanguage(((m_language + by) % LanguageCount + LanguageCount) % LanguageCount);
 }
 
+QString Backend::languageKey(int language) {
+    return kLanguageKeys.value(language);
+}
+
 void Backend::setData(const QList<int> &values, int target) {
     setPlaying(false);
     m_data = values;
@@ -284,33 +288,53 @@ void Backend::setData(const QList<int> &values, int target) {
 // New numbers: 1 to 16 in a random order for the sorts, so every bar has its
 // own height, and 16 sorted numbers under 100 for the search, whose target is
 // now and then one the list doesn't have.
-void Backend::shuffle() {
+QList<int> Backend::randomInput(int algorithm, int *target) {
     auto *random = QRandomGenerator::global();
-    QList<int> data(kSize);
-    std::iota(data.begin(), data.end(), 1);
-    std::shuffle(data.begin(), data.end(), *random);
+    if (algorithm != BinarySearch) {
+        QList<int> data(kSize);
+        std::iota(data.begin(), data.end(), 1);
+        std::shuffle(data.begin(), data.end(), *random);
+        return data;
+    }
 
     QList<int> pool(99);
     std::iota(pool.begin(), pool.end(), 1);
     std::shuffle(pool.begin(), pool.end(), *random);
-    const bool present = random->bounded(5) != 0;
-    const int target = present ? pool[random->bounded(kSize)] : pool[kSize];
+    if (target) {
+        const bool present = random->bounded(5) != 0;
+        *target = present ? pool[random->bounded(kSize)] : pool[kSize];
+    }
+    QList<int> sorted = pool.mid(0, kSize);
+    std::sort(sorted.begin(), sorted.end());
+    return sorted;
+}
 
+void Backend::shuffle() {
     setPlaying(false);
-    m_data = data;
-    m_sorted = pool.mid(0, kSize);
-    std::sort(m_sorted.begin(), m_sorted.end());
-    m_target = target;
+    m_data = randomInput(Bubble);
+    m_sorted = randomInput(BinarySearch, &m_target);
     rebuild();
 }
 
 void Backend::rebuild() {
-    m_steps = trace(m_algorithm, m_algorithm == BinarySearch ? m_sorted : m_data, m_target);
-    m_step = 0;
     m_listing = listing(m_algorithm, m_language);
     emit codeChanged();
-    const QList<int> &values = m_steps.first().values;
-    m_maxValue = values.isEmpty() ? 1 : std::max(1, *std::max_element(values.begin(), values.end()));
+    setRecording(trace(m_algorithm, m_algorithm == BinarySearch ? m_sorted : m_data, m_target), m_target);
+}
+
+void Backend::setRecording(QList<TraceStep> steps, int target) {
+    setPlaying(false);
+    m_steps = std::move(steps);
+    m_step = 0;
+    m_target = target;
+    m_minValue = 0;
+    m_maxValue = 1;
+    for (const TraceStep &step : m_steps) {
+        for (const int value : step.values) {
+            m_minValue = std::min(m_minValue, value);
+            m_maxValue = std::max(m_maxValue, value);
+        }
+    }
     emit dataChanged();
     emit stepChanged();
 }

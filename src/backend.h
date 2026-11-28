@@ -36,6 +36,7 @@ class Backend : public QObject {
     Q_PROPERTY(QStringList code READ code NOTIFY codeChanged)
     Q_PROPERTY(int size READ size NOTIFY dataChanged)
     Q_PROPERTY(int maxValue READ maxValue NOTIFY dataChanged)
+    Q_PROPERTY(int minValue READ minValue NOTIFY dataChanged)
     Q_PROPERTY(int target READ target NOTIFY dataChanged)
     Q_PROPERTY(int stepCount READ stepCount NOTIFY dataChanged)
     Q_PROPERTY(int step READ step NOTIFY stepChanged)
@@ -49,16 +50,16 @@ class Backend : public QObject {
     Q_PROPERTY(int noteB READ noteB NOTIFY stepChanged)
     Q_PROPERTY(bool finished READ finished NOTIFY stepChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
-    Q_PROPERTY(int speed READ speed NOTIFY speedChanged)
+    Q_PROPERTY(int speed READ speed WRITE setSpeed NOTIFY speedChanged)
 
 public:
-    // Main.qml knows these four by number, so new ones go at the end.
-    enum Language { CSharp, Python, Rust, TypeScript, JavaScript, LanguageCount };
+    // Main.qml follows this order in both views.
+    enum Language { CSharp, Python, TypeScript, JavaScript, Rust, LanguageCount };
     enum Algorithm { Bubble, Selection, Insertion, Merge, Quick, BinarySearch, AlgorithmCount };
     enum Mark { Plain, Comparing, Writing, Sorted, Pivot, Dimmed };
     enum Note {
         Start, Compare, Swap, Done, Smallest, InPlace, TakeKey, Shift, InsertKey, Split, WriteBack,
-        ChoosePivot, PlacePivot, Look, GoRight, GoLeft, Found, NotFound
+        ChoosePivot, PlacePivot, Look, GoRight, GoLeft, Found, NotFound, ReadValue, RunFinished, RunStopped
     };
 
     // The language picked is remembered in settingsFile, when there is one.
@@ -71,6 +72,7 @@ public:
     QStringList code() const { return m_listing.lines; }
     int size() const { return current().values.size(); }
     int maxValue() const { return m_maxValue; }
+    int minValue() const { return m_minValue; }
     int target() const { return m_algorithm == BinarySearch ? m_target : -1; }
     int stepCount() const { return m_steps.size(); }
     int step() const { return m_step; }
@@ -86,6 +88,7 @@ public:
     bool finished() const { return m_step == m_steps.size() - 1; }
     bool playing() const { return m_timer.isActive(); }
     int speed() const { return m_speed; }
+    void setSpeed(int speed);
 
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void next();
@@ -98,9 +101,12 @@ public:
 
     // Tests choose the numbers; the search runs on them sorted.
     void setData(const QList<int> &values, int target = -1);
+    void setRecording(QList<TraceStep> steps, int target);
 
     static Listing listing(int algorithm, int language);
+    static QString languageKey(int language);
     static QList<TraceStep> trace(int algorithm, const QList<int> &values, int target);
+    static QList<int> randomInput(int algorithm, int *target = nullptr);
 
 signals:
     void algorithmChanged();
@@ -116,7 +122,6 @@ private:
     void rebuild();
     void moveTo(int step);
     void setPlaying(bool playing);
-    void setSpeed(int speed);
 
     QString m_settingsFile;
     int m_algorithm = Bubble;
@@ -128,6 +133,7 @@ private:
     QList<TraceStep> m_steps;
     int m_step = 0;
     int m_maxValue = 1;
+    int m_minValue = 0;
     int m_speed = 3;
     QTimer m_timer;
 };

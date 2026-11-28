@@ -9,6 +9,7 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "playground.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -31,14 +32,17 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
-    Backend backend(nullptr, QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                                 + "/steplore/settings.ini");
+    const QString settings = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                             + "/steplore/settings.ini";
+    Backend backend(nullptr, settings);
+    Playground playground(nullptr, settings);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("playground", &playground);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

@@ -10,11 +10,27 @@ Steplore runs an algorithm on sixteen numbers and shows every step: the bars are
 
 It covers bubble sort, selection sort, insertion sort, merge sort, quick sort, and binary search. Every sort gets the same numbers, so their comparison and write counts can be compared. Each one shows its best, average, and worst time and the extra space it needs.
 
-The code is shown in C#, Python, Rust, TypeScript, or JavaScript, each written to its own conventions. Switching language keeps the run where it is, so the same step can be read in each, and the choice is remembered.
+The code is shown in C#, Python, TypeScript, JavaScript, or Rust, each written to its own conventions. Switching language keeps the run where it is, so the same step can be read in each, and the choice is remembered.
 
 Steplore follows the Omarchy theme and language live. It ships in English and Traditional Chinese.
 
+## Write code
+
+Select **Write code**, choose an exercise, and pick C#, Python, TypeScript, JavaScript, or Rust using the same language tabs as **View examples**. Each exercise keeps a separate draft per language. **Run** checks the input on screen and additional test cases. **Play** replays array writes for sorting or array reads for binary search. **Show example** opens the reference for the selected language.
+
+| Language | Required tools |
+| --- | --- |
+| C# | .NET SDK 8 or later |
+| Python | Python 3.9 or later |
+| TypeScript | Node.js and the TypeScript compiler (`tsc`) |
+| JavaScript | Node.js |
+| Rust | `rustc` |
+
+Steplore runs your code locally with your user permissions. C# uses `TracedArray` for recorded index and slice writes and provides `a.CopyFrom(buffer)` to copy a temporary array into the input. Rust also uses `TracedArray`. Call `a.slice(range)` for a tracked mutable slice. Binary search returns a zero-based index, or `-1` if the target is missing. Rust uses `None` for a missing target.
+
 ## Shortcuts
+
+**View examples** and **Write code** share the same playback keys. When editing code or input, press `Esc` to return to playback.
 
 | Key | Action |
 | --- | --- |
@@ -24,9 +40,14 @@ Steplore follows the Omarchy theme and language live. It ships in English and Tr
 | `Home` / `End` | Jump to the start or the end |
 | `1` to `6` | Choose an algorithm |
 | `T` / `Shift+T` | Next or previous programming language |
-| `R` | Shuffle new numbers |
+| `R` | Shuffle or generate new input |
 | `+` / `-` | Faster or slower |
-| `?` | Show or hide the shortcuts |
+| `F1` or `?` | Show or hide the shortcuts |
+| `F2` | Switch between View examples and Write code |
+| `F3` | Show the example or return to your code |
+| `F6` / `Shift+F6` | Cycle through playback, code and input |
+| `Esc` | Focus playback |
+| `Ctrl+Enter` | Run or stop the current run |
 | `Q` | Quit |
 
 ## Building

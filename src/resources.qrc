@@ -1,6 +1,10 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="PlaygroundRunner.cs">PlaygroundRunner.cs</file>
+        <file>PlaygroundRunner.py</file>
+        <file>PlaygroundRunner.mjs</file>
+        <file>PlaygroundRunner.rs</file>
         <file alias="steplore.svg">../share/steplore.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/zh-TW.json">i18n/zh-TW.json</file>

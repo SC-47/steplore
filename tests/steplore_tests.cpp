@@ -12,10 +12,12 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "backend.h"
+#include "playground.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -287,11 +289,11 @@ private slots:
         backend.setLanguage(Backend::CSharp);
         QCOMPARE(backend.code().at(backend.line()), QString("    var pivot = a[^1];"));
 
-        // The languages come in the order C#, Python, Rust, TypeScript, JavaScript.
+        // The languages come in the order C#, Python, TypeScript, JavaScript, Rust.
         backend.cycleLanguage(1);
         QCOMPARE(backend.language(), int(Backend::Python));
         backend.cycleLanguage(-2);
-        QCOMPARE(backend.language(), int(Backend::JavaScript));
+        QCOMPARE(backend.language(), int(Backend::Rust));
         backend.cycleLanguage(1);
         QCOMPARE(backend.language(), int(Backend::CSharp));
     }
@@ -569,6 +571,113 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
+    void playgroundRunsTheSixCSharpExercises() {
+        if (QStandardPaths::findExecutable("dotnet").isEmpty())
+            QSKIP("These integration checks require the .NET SDK.");
+
+        Playground playground;
+        for (int algorithm = 0; algorithm < Backend::AlgorithmCount; ++algorithm) {
+            playground.select(algorithm);
+            playground.setSource(playground.example());
+            playground.run("4, -3, 2, 9, -3, 0", "-3");
+            QTRY_VERIFY_WITH_TIMEOUT(!playground.busy(), 30000);
+            QVERIFY2(playground.summary() == "8 / 8 cases passed.",
+                     qPrintable(playground.summary() + '\n' + playground.diagnostics()));
+
+            auto *player = playground.player();
+            QVERIFY(player->stepCount() > 2);
+            player->next();
+            QCOMPARE(player->note(), int(algorithm == Backend::BinarySearch ? Backend::ReadValue : Backend::WriteBack));
+            if (algorithm != Backend::BinarySearch) {
+                QVERIFY(!player->marks().contains(Backend::Sorted));
+                player->seek(player->stepCount() - 2);
+                QVERIFY(player->marks().contains(Backend::Sorted));
+                QVERIFY(player->marks().contains(Backend::Writing));
+            }
+            player->seek(player->stepCount() - 1);
+            QCOMPARE(player->values(), (QList<int>{-3, -3, 0, 2, 4, 9}));
+            QCOMPARE(player->note(), int(algorithm == Backend::BinarySearch ? Backend::Found : Backend::Done));
+        }
+
+        playground.select(Backend::Bubble);
+        playground.setSource("static void BubbleSort(TracedArray a) { a[0] = 7; }");
+        playground.run("3 1 2", "");
+        QTRY_VERIFY_WITH_TIMEOUT(!playground.busy(), 30000);
+        QCOMPARE(playground.summary(), QString("0 / 8 cases passed."));
+        QVERIFY(playground.diagnostics().contains("Expected [1,2,3]"));
+        playground.player()->next();
+        QCOMPARE(playground.player()->values(), (QList<int>{7, 1, 2}));
+        QVERIFY(!playground.player()->marks().contains(Backend::Sorted));
+
+        playground.setSource("static void BubbleSort(TracedArray a)\n{\n    unknown = 1;\n}");
+        playground.run("3 1 2", "");
+        QTRY_VERIFY_WITH_TIMEOUT(!playground.busy(), 30000);
+        QCOMPARE(playground.summary(), QString("Compilation failed."));
+        QVERIFY(playground.diagnostics().contains("CS0103"));
+        QCOMPARE(playground.errorLine(), 3);
+        QCOMPARE(playground.player()->stepCount(), 1);
+
+        playground.setSource("static void BubbleSort(TracedArray a)\n{\n    a[0] = 7;\n    a[10] = 8;\n}");
+        playground.run("3 1 2", "");
+        QTRY_VERIFY_WITH_TIMEOUT(!playground.busy(), 30000);
+        QCOMPARE(playground.summary(), QString("Execution failed."));
+        QVERIFY(playground.diagnostics().contains("IndexOutOfRangeException"));
+        QCOMPARE(playground.errorLine(), 4);
+        playground.player()->next();
+        QCOMPARE(playground.player()->values(), (QList<int>{7, 1, 2}));
+    }
+
+    void playgroundRunsAdditionalLanguages_data() {
+        QTest::addColumn<int>("language");
+        QTest::addColumn<QStringList>("tools");
+        QTest::addColumn<QString>("brokenCode");
+        QTest::addColumn<QString>("diagnostic");
+        QTest::newRow("Python") << int(Backend::Python) << QStringList{"python3"}
+            << QString("def bubble_sort(a):\n    if:\n        pass\n") << QString("SyntaxError");
+        QTest::newRow("TypeScript") << int(Backend::TypeScript) << QStringList{"node", "tsc"}
+            << QString("function bubbleSort(a: number[]): void {\n  a[0] = 'bad';\n}\n") << QString("TS2322");
+        QTest::newRow("JavaScript") << int(Backend::JavaScript) << QStringList{"node"}
+            << QString("function bubbleSort(a) {\n  const = 1;\n}\n") << QString("SyntaxError");
+        QTest::newRow("Rust") << int(Backend::Rust) << QStringList{"rustc"}
+            << QString("fn bubble_sort(a: &mut TracedArray) {\n    a[0] = false;\n}\n") << QString("E0308");
+    }
+
+    void playgroundRunsAdditionalLanguages() {
+        QFETCH(int, language);
+        QFETCH(QStringList, tools);
+        QFETCH(QString, brokenCode);
+        QFETCH(QString, diagnostic);
+        for (const QString &tool : tools) {
+            if (QStandardPaths::findExecutable(tool).isEmpty())
+                QSKIP(qPrintable("These integration checks require " + tool + '.'));
+        }
+
+        Playground playground;
+        for (int algorithm = 0; algorithm < Backend::AlgorithmCount; ++algorithm) {
+            playground.select(algorithm, language);
+            playground.setSource(playground.example());
+            playground.run("4, -3, 2, 9, -3, 0", "-3");
+            QTRY_VERIFY_WITH_TIMEOUT(!playground.busy(), 30000);
+            QVERIFY2(playground.summary() == "8 / 8 cases passed.",
+                     qPrintable(playground.summary() + '\n' + playground.diagnostics()));
+            Backend *player = playground.player();
+            QVERIFY(player->stepCount() > 2);
+            player->next();
+            QCOMPARE(player->note(), int(algorithm == Backend::BinarySearch ? Backend::ReadValue : Backend::WriteBack));
+            player->seek(player->stepCount() - 1);
+            QCOMPARE(player->values(), (QList<int>{-3, -3, 0, 2, 4, 9}));
+            QCOMPARE(player->note(), int(algorithm == Backend::BinarySearch ? Backend::Found : Backend::Done));
+        }
+
+        playground.select(Backend::Bubble, language);
+        playground.setSource(brokenCode);
+        playground.run("3, 1, 2", "");
+        QTRY_VERIFY_WITH_TIMEOUT(!playground.busy(), 30000);
+        QCOMPARE(playground.summary(), QString("Compilation failed."));
+        QVERIFY2(playground.diagnostics().contains(diagnostic), qPrintable(playground.diagnostics()));
+        QCOMPARE(playground.errorLine(), 2);
+    }
+
     void windowLoadsAndAnswersTheKeyboard() {
         // A temp language and theme, so the test never depends on the desktop's.
         QTemporaryDir dir;
@@ -576,6 +685,7 @@ private slots:
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
         Backend backend;
+        Playground playground(nullptr, dir.filePath("practice.ini"));
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -586,6 +696,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("playground", &playground);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -641,7 +752,7 @@ private slots:
                  QString("def bubble_sort(a: list[int]) -> None:"));
         QTest::keyClick(window, Qt::Key_T, Qt::ShiftModifier);
         QCOMPARE(backend.language(), int(Backend::CSharp));
-        auto *rust = shown(window->contentItem(), "language2");
+        auto *rust = shown(window->contentItem(), "language4");
         QVERIFY(rust);
         QCOMPARE(rust->property("text").toString(), QString("Rust"));
         QTest::mouseClick(window, Qt::LeftButton, {}, rust->mapToScene(QPointF(rust->width() / 2, rust->height() / 2)).toPoint());
@@ -706,6 +817,108 @@ private slots:
         QTRY_VERIFY(help->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+
+        auto *exampleTab = shown(window->contentItem(), "exampleTab");
+        auto *practiceTab = shown(window->contentItem(), "practiceTab");
+        QCOMPARE(exampleTab->property("text").toString(), QString("View examples"));
+        QCOMPARE(practiceTab->property("text").toString(), QString("Write code"));
+        QVERIFY(exampleTab->property("active").toBool());
+        click("language0");
+        click("practiceTab");
+        QTRY_VERIFY(shown(window->contentItem(), "practiceEditor"));
+        QVERIFY(practiceTab->property("active").toBool());
+        QVERIFY(!exampleTab->property("active").toBool());
+        auto *editor = shown(window->contentItem(), "practiceEditor");
+        QVERIFY(editor->property("text").toString().startsWith("static void SelectionSort(TracedArray a)"));
+        auto *input = shown(window->contentItem(), "practiceInput");
+        auto *bars = shown(window->contentItem(), "bars");
+        QVERIFY(bars->hasActiveFocus());
+        QCOMPARE(playground.player()->speed(), backend.speed());
+        QTest::keyClick(window, Qt::Key_F6);
+        QVERIFY(editor->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_F6);
+        QVERIFY(input->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_5);
+        QCOMPARE(input->property("text").toString(), QString("5"));
+        QTest::keyClick(window, Qt::Key_F6, Qt::ShiftModifier);
+        QVERIFY(editor->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_End);
+        const int cursor = editor->property("cursorPosition").toInt();
+        QTest::keyClick(window, Qt::Key_Left);
+        QCOMPARE(editor->property("cursorPosition").toInt(), cursor - 1);
+        QTest::keyClick(window, Qt::Key_Right);
+        QCOMPARE(editor->property("cursorPosition").toInt(), cursor);
+        QTest::keyClick(window, Qt::Key_Space);
+        QTest::keyClick(window, Qt::Key_R);
+        QVERIFY(playground.source().contains(" r"));
+        QCOMPARE(input->property("text").toString(), QString("5"));
+
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(bars->hasActiveFocus());
+        const QString csharpDraft = playground.source();
+        const QStringList labels{"C#", "Python", "TypeScript", "JavaScript", "Rust"};
+        for (int language = 0; language < labels.size(); ++language)
+            QCOMPARE(shown(window->contentItem(), QString("language%1").arg(language))->property("text").toString(), labels.at(language));
+        QTest::keyClick(window, Qt::Key_T);
+        QCOMPARE(backend.language(), int(Backend::Python));
+        QVERIFY(editor->property("text").toString().startsWith("def selection_sort("));
+        click("language2");
+        QCOMPARE(backend.language(), int(Backend::TypeScript));
+        QVERIFY(editor->property("text").toString().startsWith("function selectionSort(a: number[])"));
+        click("language0");
+        QCOMPARE(editor->property("text").toString(), csharpDraft);
+        QCOMPARE(input->property("text").toString(), QString("5"));
+        Backend *practicePlayer = playground.player();
+        practicePlayer->setRecording(Backend::trace(Backend::Selection, {3, 2, 1}, -1), -1);
+        QTest::keyClick(window, Qt::Key_Right);
+        QCOMPARE(practicePlayer->step(), 1);
+        QTest::keyClick(window, Qt::Key_Left);
+        QCOMPARE(practicePlayer->step(), 0);
+        QTest::keyClick(window, Qt::Key_Space);
+        QVERIFY(practicePlayer->playing());
+        QTest::keyClick(window, Qt::Key_Space);
+        QVERIFY(!practicePlayer->playing());
+        QTest::keyClick(window, Qt::Key_End);
+        QVERIFY(practicePlayer->finished());
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(practicePlayer->step(), 0);
+        QVERIFY(practicePlayer->playing());
+
+        const QString draft = playground.source();
+        QTest::keyClick(window, Qt::Key_R);
+        QCOMPARE(practicePlayer->size(), 16);
+        QCOMPARE(practicePlayer->stepCount(), 1);
+        QCOMPARE(playground.source(), draft);
+        QCOMPARE(input->property("text").toString(), playground.input());
+
+        QTest::keyClick(window, Qt::Key_6);
+        QTRY_VERIFY(editor->property("text").toString().startsWith("static int BinarySearch(TracedArray a, int target)"));
+        QTest::keyClick(window, Qt::Key_F3);
+        auto *example = shown(window->contentItem(), "practiceExample");
+        QVERIFY(example && example->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_F3);
+        QVERIFY(editor->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_F6);
+        QVERIFY(input->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_F6);
+        auto *targetInput = shown(window->contentItem(), "practiceTarget");
+        QVERIFY(targetInput && targetInput->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_F6, Qt::ShiftModifier);
+        QVERIFY(input->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_X);
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(bars->hasActiveFocus());
+        QCOMPARE(playground.summary(), QString("Enter up to 32 integers separated by commas or spaces."));
+        QTest::keyClick(window, Qt::Key_F1);
+        QTRY_VERIFY(help->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_F2);
+        QTRY_VERIFY(shown(window->contentItem(), "code0"));
+        QVERIFY(exampleTab->property("active").toBool());
+        QVERIFY(!practiceTab->property("active").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
