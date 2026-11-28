@@ -172,26 +172,32 @@ private slots:
 
     void bubbleSortRecordsEveryStep() {
         Backend backend;
-        backend.setData({3, 1, 2});
+        backend.setData({3, 2, 1});
         QCOMPARE(backend.note(), int(Backend::Start));
-        QCOMPARE(backend.values(), (QList<int>{3, 1, 2}));
+        QCOMPARE(backend.values(), (QList<int>{3, 2, 1}));
 
         backend.next();
         QCOMPARE(backend.note(), int(Backend::Compare));
-        QCOMPARE(backend.noteA(), 3);
+        QCOMPARE(backend.noteA(), 2);
         QCOMPARE(backend.noteB(), 1);
-        QCOMPARE(backend.marks(), (QList<int>{Backend::Comparing, Backend::Comparing, Backend::Plain}));
-        QCOMPARE(backend.code().at(backend.line()), QString("            if (a[j] > a[j + 1])"));
+        QCOMPARE(backend.marks(), (QList<int>{Backend::Plain, Backend::Comparing, Backend::Comparing}));
+        QCOMPARE(backend.code().at(backend.line()), QString("            if (a[j - 1] > a[j])"));
 
         backend.next();
         QCOMPARE(backend.note(), int(Backend::Swap));
+        QCOMPARE(backend.values(), (QList<int>{3, 1, 2}));
+
+        // The first comparison of the second pass shows index 0 as settled.
+        backend.seek(5);
+        QCOMPARE(backend.note(), int(Backend::Compare));
         QCOMPARE(backend.values(), (QList<int>{1, 3, 2}));
+        QCOMPARE(backend.marks(), (QList<int>{Backend::Sorted, Backend::Comparing, Backend::Comparing}));
 
         backend.seek(backend.stepCount() - 1);
         QVERIFY(backend.finished());
         QCOMPARE(backend.values(), (QList<int>{1, 2, 3}));
         QCOMPARE(backend.comparisons(), 3);
-        QCOMPARE(backend.writes(), 4);
+        QCOMPARE(backend.writes(), 6);
     }
 
     void everySortEndsSorted() {
@@ -209,21 +215,26 @@ private slots:
         }
     }
 
-    void selectionSortPutsTheLargestAtTheEnd() {
+    void selectionSortPutsTheSmallestAtTheFront() {
         const QList<TraceStep> steps = Backend::trace(Backend::Selection, {2, 3, 1}, -1);
-        // The first pass compares 3 and then 1 with the largest so far, and
-        // swaps the 3 into the last place.
-        QCOMPARE(steps.at(1).note, int(Backend::Largest));
+        // The first pass compares 3 and then 1 with the smallest so far,
+        // then swaps 1 into the first place.
+        QCOMPARE(steps.at(1).note, int(Backend::Smallest));
         QCOMPARE(steps.at(1).noteA, 2);
         QCOMPARE(steps.at(2).note, int(Backend::Compare));
-        QCOMPARE(steps.at(3).note, int(Backend::Largest));
-        QCOMPARE(steps.at(3).noteA, 3);
+        QCOMPARE(steps.at(3).note, int(Backend::Compare));
+        QCOMPARE(steps.at(4).note, int(Backend::Smallest));
+        QCOMPARE(steps.at(4).noteA, 1);
         QCOMPARE(steps.at(5).note, int(Backend::Swap));
-        QCOMPARE(steps.at(5).values, (QList<int>{2, 1, 3}));
-        QCOMPARE(steps.at(6).marks.at(2), int(Backend::Sorted));
+        QCOMPARE(steps.at(6).values, (QList<int>{1, 3, 2}));
+        QCOMPARE(steps.at(6).marks, (QList<int>{Backend::Sorted, Backend::Pivot, Backend::Plain}));
         QCOMPARE(steps.last().values, (QList<int>{1, 2, 3}));
         QCOMPARE(steps.last().comparisons, 3);
         QCOMPARE(steps.last().writes, 4);
+
+        const QList<TraceStep> sorted = Backend::trace(Backend::Selection, {1, 2}, -1);
+        QCOMPARE(sorted.at(3).note, int(Backend::InPlace));
+        QCOMPARE(sorted.last().writes, 0);
     }
 
     void everyLanguageHasALineForEveryStep() {
@@ -255,19 +266,19 @@ private slots:
         backend.setData({3, 1, 2});
         backend.next();
         QCOMPARE(backend.language(), int(Backend::CSharp));
-        QCOMPARE(backend.code().at(backend.line()), QString("            if (a[j] > a[j + 1])"));
+        QCOMPARE(backend.code().at(backend.line()), QString("            if (a[j - 1] > a[j])"));
         backend.setLanguage(Backend::Python);
         QCOMPARE(backend.step(), 1);
-        QCOMPARE(backend.code().at(backend.line()), QString("            if a[j] > a[j + 1]:"));
+        QCOMPARE(backend.code().at(backend.line()), QString("            if a[j - 1] > a[j]:"));
         backend.setLanguage(Backend::Rust);
-        QCOMPARE(backend.code().at(backend.line()), QString("            if a[j] > a[j + 1] {"));
+        QCOMPARE(backend.code().at(backend.line()), QString("            if a[j - 1] > a[j] {"));
         backend.setLanguage(Backend::TypeScript);
         QCOMPARE(backend.code().first(), QString("function bubbleSort(a: number[]): void {"));
-        QCOMPARE(backend.code().at(backend.line()), QString("      if (a[j] > a[j + 1]) {"));
+        QCOMPARE(backend.code().at(backend.line()), QString("      if (a[j - 1] > a[j]) {"));
         // JavaScript is the same code without the types.
         backend.setLanguage(Backend::JavaScript);
         QCOMPARE(backend.code().first(), QString("function bubbleSort(a) {"));
-        QCOMPARE(backend.code().at(backend.line()), QString("      if (a[j] > a[j + 1]) {"));
+        QCOMPARE(backend.code().at(backend.line()), QString("      if (a[j - 1] > a[j]) {"));
 
         backend.setAlgorithm(Backend::Quick);
         backend.next();
@@ -583,7 +594,7 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
-        backend.setData({3, 1, 2}, 2);
+        backend.setData({2, 3, 1}, 2);
         QVERIFY(shown(window->contentItem(), "note"));
         auto *note = shown(window->contentItem(), "note");
         QCOMPARE(note->property("text").toString(), QString("Press Space to play, or → for one step."));

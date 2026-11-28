@@ -26,8 +26,8 @@ ApplicationWindow {
         qsTr("Merge sort"), qsTr("Quick sort"), qsTr("Binary search")
     ]
     readonly property var ideas: [
-        qsTr("Swap neighbours that are out of order, pass after pass, until the biggest values settle at the end."),
-        qsTr("Find the largest value that is left and put it at the end."),
+        qsTr("Swap neighbours that are out of order, from right to left, so the smallest values settle at the front first."),
+        qsTr("Find the smallest value that is left and put it at the front."),
         qsTr("Take the next value and slide it left into the sorted part."),
         qsTr("Split the list in half, sort each half, then merge the two sorted halves."),
         qsTr("Pick a pivot, move smaller values to its left, then sort each side."),
@@ -73,7 +73,7 @@ ApplicationWindow {
         case 1: return qsTr("Compare %1 and %2.").arg(a).arg(b)
         case 2: return qsTr("Swap %1 and %2.").arg(a).arg(b)
         case 3: return qsTr("Sorted.")
-        case 4: return qsTr("%1 is the largest so far.").arg(a)
+        case 4: return qsTr("%1 is the smallest so far.").arg(a)
         case 5: return qsTr("%1 is already in its place.").arg(a)
         case 6: return qsTr("Take %1 as the key.").arg(a)
         case 7: return qsTr("Move %1 one place to the right.").arg(a)

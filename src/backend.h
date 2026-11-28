@@ -57,7 +57,7 @@ public:
     enum Algorithm { Bubble, Selection, Insertion, Merge, Quick, BinarySearch, AlgorithmCount };
     enum Mark { Plain, Comparing, Writing, Sorted, Pivot, Dimmed };
     enum Note {
-        Start, Compare, Swap, Done, Largest, InPlace, TakeKey, Shift, InsertKey, Split, WriteBack,
+        Start, Compare, Swap, Done, Smallest, InPlace, TakeKey, Shift, InsertKey, Split, WriteBack,
         ChoosePivot, PlacePivot, Look, GoRight, GoLeft, Found, NotFound
     };
 

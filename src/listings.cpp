@@ -21,13 +21,14 @@ Listing untyped(const Listing &ts, const QString &signature, const QHash<int, QS
     return js;
 }
 
+// Work from right to left so the smallest remaining value settles first.
 // Moments: 0 the start, 4 a comparison, 5 a swap.
 Listing bubble(int language) {
     const Listing ts{{"function bubbleSort(a: number[]): void {",
-                      "  for (let i = a.length - 1; i > 0; i--) {",
-                      "    for (let j = 0; j < i; j++) {",
-                      "      if (a[j] > a[j + 1]) {",
-                      "        [a[j], a[j + 1]] = [a[j + 1], a[j]];",
+                      "  for (let i = 0; i < a.length - 1; i++) {",
+                      "    for (let j = a.length - 1; j > i; j--) {",
+                      "      if (a[j - 1] > a[j]) {",
+                      "        [a[j - 1], a[j]] = [a[j], a[j - 1]];",
                       "      }",
                       "    }",
                       "  }",
@@ -37,13 +38,13 @@ Listing bubble(int language) {
     case Backend::CSharp:
         return {{"static void BubbleSort(Span<int> a)",
                  "{",
-                 "    for (var i = a.Length - 1; i > 0; i--)",
+                 "    for (var i = 0; i < a.Length - 1; i++)",
                  "    {",
-                 "        for (var j = 0; j < i; j++)",
+                 "        for (var j = a.Length - 1; j > i; j--)",
                  "        {",
-                 "            if (a[j] > a[j + 1])",
+                 "            if (a[j - 1] > a[j])",
                  "            {",
-                 "                (a[j], a[j + 1]) = (a[j + 1], a[j]);",
+                 "                (a[j - 1], a[j]) = (a[j], a[j - 1]);",
                  "            }",
                  "        }",
                  "    }",
@@ -51,17 +52,17 @@ Listing bubble(int language) {
                 {{0, 0}, {4, 6}, {5, 8}}};
     case Backend::Python:
         return {{"def bubble_sort(a: list[int]) -> None:",
-                 "    for i in range(len(a) - 1, 0, -1):",
-                 "        for j in range(i):",
-                 "            if a[j] > a[j + 1]:",
-                 "                a[j], a[j + 1] = a[j + 1], a[j]"},
+                 "    for i in range(len(a) - 1):",
+                 "        for j in range(len(a) - 1, i, -1):",
+                 "            if a[j - 1] > a[j]:",
+                 "                a[j - 1], a[j] = a[j], a[j - 1]"},
                 {{0, 0}, {4, 3}, {5, 4}}};
     case Backend::Rust:
         return {{"fn bubble_sort(a: &mut [i32]) {",
-                 "    for i in (1..a.len()).rev() {",
-                 "        for j in 0..i {",
-                 "            if a[j] > a[j + 1] {",
-                 "                a.swap(j, j + 1);",
+                 "    for i in 0..a.len().saturating_sub(1) {",
+                 "        for j in (i + 1..a.len()).rev() {",
+                 "            if a[j - 1] > a[j] {",
+                 "                a.swap(j - 1, j);",
                  "            }",
                  "        }",
                  "    }",
@@ -75,18 +76,22 @@ Listing bubble(int language) {
     return {};
 }
 
-// Moments: 0 the start, 2 a new pass, 4 a comparison, 5 a new largest, 6 the swap.
+// Find the smallest remaining value and place it at the front on each pass.
+// Moments: 0 the start, 2 a new pass, 4 a comparison, 5 a new smallest,
+// 6 the swap, 7 the swap check when the minimum is already in place.
 Listing selection(int language) {
-    const QHash<int, int> at{{0, 0}, {2, 2}, {4, 4}, {5, 5}, {6, 8}};
+    const QHash<int, int> at{{0, 0}, {2, 2}, {4, 4}, {5, 5}, {6, 9}, {7, 8}};
     const Listing ts{{"function selectionSort(a: number[]): void {",
-                      "  for (let i = a.length - 1; i > 0; i--) {",
-                      "    let high = 0;",
-                      "    for (let j = 1; j <= i; j++) {",
-                      "      if (a[j] > a[high]) {",
-                      "        high = j;",
+                      "  for (let i = 0; i < a.length - 1; i++) {",
+                      "    let low = i;",
+                      "    for (let j = i + 1; j < a.length; j++) {",
+                      "      if (a[j] < a[low]) {",
+                      "        low = j;",
                       "      }",
                       "    }",
-                      "    [a[i], a[high]] = [a[high], a[i]];",
+                      "    if (low !== i) {",
+                      "      [a[i], a[low]] = [a[low], a[i]];",
+                      "    }",
                       "  }",
                       "}"},
                      at};
@@ -94,39 +99,45 @@ Listing selection(int language) {
     case Backend::CSharp:
         return {{"static void SelectionSort(Span<int> a)",
                  "{",
-                 "    for (var i = a.Length - 1; i > 0; i--)",
+                 "    for (var i = 0; i < a.Length - 1; i++)",
                  "    {",
-                 "        var high = 0;",
-                 "        for (var j = 1; j <= i; j++)",
+                 "        var low = i;",
+                 "        for (var j = i + 1; j < a.Length; j++)",
                  "        {",
-                 "            if (a[j] > a[high])",
+                 "            if (a[j] < a[low])",
                  "            {",
-                 "                high = j;",
+                 "                low = j;",
                  "            }",
                  "        }",
-                 "        (a[i], a[high]) = (a[high], a[i]);",
+                 "        if (low != i)",
+                 "        {",
+                 "            (a[i], a[low]) = (a[low], a[i]);",
+                 "        }",
                  "    }",
                  "}"},
-                {{0, 0}, {2, 4}, {4, 7}, {5, 9}, {6, 12}}};
+                {{0, 0}, {2, 4}, {4, 7}, {5, 9}, {6, 14}, {7, 12}}};
     case Backend::Python:
         return {{"def selection_sort(a: list[int]) -> None:",
-                 "    for i in range(len(a) - 1, 0, -1):",
-                 "        high = 0",
-                 "        for j in range(1, i + 1):",
-                 "            if a[j] > a[high]:",
-                 "                high = j",
-                 "        a[i], a[high] = a[high], a[i]"},
-                {{0, 0}, {2, 2}, {4, 4}, {5, 5}, {6, 6}}};
+                 "    for i in range(len(a) - 1):",
+                 "        low = i",
+                 "        for j in range(i + 1, len(a)):",
+                 "            if a[j] < a[low]:",
+                 "                low = j",
+                 "        if low != i:",
+                 "            a[i], a[low] = a[low], a[i]"},
+                {{0, 0}, {2, 2}, {4, 4}, {5, 5}, {6, 7}, {7, 6}}};
     case Backend::Rust:
         return {{"fn selection_sort(a: &mut [i32]) {",
-                 "    for i in (1..a.len()).rev() {",
-                 "        let mut high = 0;",
-                 "        for j in 1..=i {",
-                 "            if a[j] > a[high] {",
-                 "                high = j;",
+                 "    for i in 0..a.len().saturating_sub(1) {",
+                 "        let mut low = i;",
+                 "        for j in i + 1..a.len() {",
+                 "            if a[j] < a[low] {",
+                 "                low = j;",
                  "            }",
                  "        }",
-                 "        a.swap(i, high);",
+                 "        if low != i {",
+                 "            a.swap(i, low);",
+                 "        }",
                  "    }",
                  "}"},
                 at};

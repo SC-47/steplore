@@ -65,40 +65,41 @@ struct Recorder {
     }
 };
 
+// Each pass bubbles the smallest remaining value to the front.
 void bubble(Recorder &r) {
     const int n = r.a.size();
     for (int i = 0; i < n - 1; ++i) {
-        for (int j = 0; j < n - 1 - i; ++j) {
+        for (int j = n - 1; j > i; --j) {
             ++r.comparisons;
-            r.step(4, Backend::Compare, r.a[j], r.a[j + 1], {{j, Backend::Comparing}, {j + 1, Backend::Comparing}});
-            if (r.a[j] > r.a[j + 1]) {
-                r.swap(j, j + 1);
-                r.step(5, Backend::Swap, r.a[j + 1], r.a[j], {{j, Backend::Writing}, {j + 1, Backend::Writing}});
+            r.step(4, Backend::Compare, r.a[j - 1], r.a[j], {{j - 1, Backend::Comparing}, {j, Backend::Comparing}});
+            if (r.a[j - 1] > r.a[j]) {
+                r.swap(j - 1, j);
+                r.step(5, Backend::Swap, r.a[j], r.a[j - 1], {{j - 1, Backend::Writing}, {j, Backend::Writing}});
             }
         }
-        r.state[n - 1 - i] = Backend::Sorted;
+        r.state[i] = Backend::Sorted;
     }
 }
 
-// Each pass finds the largest value that is left and puts it at the end.
+// Each pass finds the smallest remaining value and puts it at the front.
 void selection(Recorder &r) {
     const int n = r.a.size();
-    for (int i = n - 1; i > 0; --i) {
-        int high = 0;
-        r.step(2, Backend::Largest, r.a[high], 0, {{high, Backend::Pivot}});
-        for (int j = 1; j <= i; ++j) {
+    for (int i = 0; i < n - 1; ++i) {
+        int low = i;
+        r.step(2, Backend::Smallest, r.a[low], 0, {{low, Backend::Pivot}});
+        for (int j = i + 1; j < n; ++j) {
             ++r.comparisons;
-            r.step(4, Backend::Compare, r.a[j], r.a[high], {{j, Backend::Comparing}, {high, Backend::Pivot}});
-            if (r.a[j] > r.a[high]) {
-                high = j;
-                r.step(5, Backend::Largest, r.a[high], 0, {{high, Backend::Pivot}});
+            r.step(4, Backend::Compare, r.a[j], r.a[low], {{j, Backend::Comparing}, {low, Backend::Pivot}});
+            if (r.a[j] < r.a[low]) {
+                low = j;
+                r.step(5, Backend::Smallest, r.a[low], 0, {{low, Backend::Pivot}});
             }
         }
-        if (high == i) {
-            r.step(6, Backend::InPlace, r.a[i], 0, {{i, Backend::Pivot}});
+        if (low == i) {
+            r.step(7, Backend::InPlace, r.a[i], 0, {{i, Backend::Pivot}});
         } else {
-            r.swap(i, high);
-            r.step(6, Backend::Swap, r.a[high], r.a[i], {{i, Backend::Writing}, {high, Backend::Writing}});
+            r.swap(i, low);
+            r.step(6, Backend::Swap, r.a[low], r.a[i], {{i, Backend::Writing}, {low, Backend::Writing}});
         }
         r.state[i] = Backend::Sorted;
     }
