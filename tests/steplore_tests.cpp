@@ -1,7 +1,9 @@
 #include <algorithm>
+#include <functional>
 
 #include <QDir>
 #include <QFile>
+#include <QJSValue>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -14,9 +16,11 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QWheelEvent>
 #include <QtTest>
 
 #include "backend.h"
+#include "codeedit.h"
 #include "playground.h"
 #include "theme.h"
 #include "translator.h"
@@ -164,6 +168,13 @@ QQuickItem *shown(QQuickItem *root, const QString &name) {
     return nullptr;
 }
 
+QList<int> treePreorder(const QList<int> &values, const QList<int> &left, const QList<int> &right, int node = 0) {
+    if (node < 0)
+        return {};
+    return QList<int>{values.at(node)} + treePreorder(values, left, right, left.at(node))
+                                      + treePreorder(values, left, right, right.at(node));
+}
+
 } // namespace
 
 class SteploreTests : public QObject {
@@ -171,6 +182,122 @@ class SteploreTests : public QObject {
 
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
+
+    void codeEditing_data() {
+        QTest::addColumn<int>("language");
+        QTest::addColumn<int>("key");
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<QString>("before");
+        QTest::addColumn<QString>("after");
+
+        for (int language = 0; language < Backend::LanguageCount; ++language) {
+            const auto row = [language](const QString &name, int key, const QString &before,
+                                        const QString &after, const QString &typed = {}) {
+                QTest::newRow(qPrintable(Backend::languageKey(language) + '-' + name))
+                    << language << key << typed << before << after;
+            };
+            const int unit = language == Backend::TypeScript || language == Backend::JavaScript ? 2 : 4;
+            const QString indent(unit, ' ');
+            row("keep-indent", Qt::Key_Return, indent + "value|", indent + "value\n" + indent + "|");
+            row("enter-over-selection", Qt::Key_Enter, indent + "a|delete\nthis|b",
+                indent + "a\n" + indent + "|b");
+            row("tab-next-stop", Qt::Key_Tab, "x|y", "x" + indent.mid(1) + "|y");
+            row("tab-lines", Qt::Key_Tab, "a|bc\nde|f", indent + "a|bc\n" + indent + "de|f");
+            row("tab-full-line", Qt::Key_Tab, "|abc\n|def", "|" + indent + "abc\n|def");
+            row("backtab-lines", Qt::Key_Backtab, indent + "a|bc\n" + indent + "de|f", "a|bc\nde|f");
+            row("backtab-current-line", Qt::Key_Backtab, indent + "a|bc", "a|bc");
+            row("backspace-indent", Qt::Key_Backspace, indent + " | x", indent + "| x");
+            row("backspace-selection", Qt::Key_Backspace, "|abc|", {});
+            row("native-backspace", Qt::Key_Backspace, "a|bc", {});
+            row("legacy-tab-indent", Qt::Key_Return, "\tx|", "\tx\n" + indent + "|");
+
+            for (const QString &pair : {QString("()"), QString("[]"), QString("{}")}) {
+                const QString open = pair.left(1);
+                const QString close = pair.right(1);
+                const QString between = open + '|' + close;
+                row(pair + "-dedent", 0, indent + indent + '|', indent + close + '|', close);
+                row(pair + "-dedent-from-mid-indent", 0, indent + '|' + indent, indent + close + '|', close);
+                row(pair + "-close-at-end", 0, "x|\ny", "x" + between + "\ny", open);
+                row(pair + "-close-before-space", 0, "| x", between + " x", open);
+                row(pair + "-close-before-closer", 0, "|]", between + ']', open);
+                row(pair + "-native-before-word", 0, "|x", {}, open);
+                row(pair + "-step-over", 0, between, pair + '|', close);
+                row(pair + "-delete-pair", Qt::Key_Backspace, between, "|");
+                if (language != Backend::CSharp || open == "{") {
+                    row(pair + "-enter-split", Qt::Key_Return, indent + between,
+                        indent + open + "\n" + indent + indent + "|\n" + indent + close);
+                }
+                if (language == Backend::TypeScript || language == Backend::JavaScript || language == Backend::Rust) {
+                    row(pair + "-enter-indent", Qt::Key_Return, indent + "x" + open + '|',
+                        indent + "x" + open + "\n" + indent + indent + '|');
+                }
+            }
+            for (const QString &typed : {QString("'"), QString("\""), QString("|"), QString("<")})
+                row("native-" + typed, 0, "|", {}, typed);
+
+            if (language == Backend::CSharp) {
+                const QStringList headers{"if (x)", "for (;;)", "foreach (var x in xs)", "while (x)",
+                                          "else if (x)", "using (x)", "lock (x)", "else",
+                                          "static void Sort(Span<int> a)", "public List<int> Sort<T>(T value)",
+                                          "public (int, int) Find()", "while /* retry */ (x)"};
+                for (const QString &header : headers) {
+                    row("header-" + header, Qt::Key_Return, indent + header + '|',
+                        indent + header + "\n" + indent + indent + '|');
+                    row("snap-" + header, 0, indent + header + "\n\n" + indent + indent + '|',
+                        indent + header + "\n\n" + indent + "{|}", "{");
+                }
+                row("allman-lone-brace", Qt::Key_Return, indent + "{|",
+                    indent + "{\n" + indent + indent + "|\n" + indent + '}');
+                row("allman-existing-brace", Qt::Key_Return, indent + "{|\n" + indent + '}',
+                    indent + "{\n" + indent + indent + "|\n" + indent + '}');
+                row("allman-existing-body", Qt::Key_Return, indent + "{|\n" + indent + indent + "Work();\n" + indent + '}',
+                    indent + "{\n" + indent + indent + "|\n" + indent + indent + "Work();\n" + indent + '}');
+                row("call-is-not-header", Qt::Key_Return, indent + "Sort(a)|", indent + "Sort(a)\n" + indent + '|');
+                row("return-is-not-header", Qt::Key_Return, indent + "return Sort(a)|",
+                    indent + "return Sort(a)\n" + indent + '|');
+            } else if (language == Backend::Python) {
+                row("colon-with-comment", Qt::Key_Return, "    if x == '#':  # comment  |",
+                    "    if x == '#':  # comment  \n        |");
+                row("colon-in-comment", Qt::Key_Return, "    work()  # note:|", "    work()  # note:\n    |");
+                for (const QString &statement : {QString("return value"), QString("pass"), QString("break"),
+                                                 QString("continue"), QString("raise Error()  # explanation")})
+                    row("dedent-" + statement, Qt::Key_Return, "        " + statement + '|',
+                        "        " + statement + "\n    |");
+                row("terminal-name-prefix", Qt::Key_Return, "    return_value|", "    return_value\n    |");
+                row("terminal-at-root", Qt::Key_Return, "raise|", "raise\n|");
+            } else {
+                row("brace-less-if", Qt::Key_Return, indent + "if (x)|", indent + "if (x)\n" + indent + '|');
+            }
+        }
+    }
+
+    void codeEditing() {
+        QFETCH(int, language);
+        QFETCH(int, key);
+        QFETCH(QString, typed);
+        QFETCH(QString, before);
+        QFETCH(QString, after);
+
+        const auto positions = [](QString &text) {
+            const int anchor = text.indexOf('|');
+            text.remove(anchor, 1);
+            const int cursor = text.indexOf('|');
+            if (cursor >= 0)
+                text.remove(cursor, 1);
+            return qMakePair(anchor, cursor < 0 ? anchor : cursor);
+        };
+        const auto [anchor, cursor] = positions(before);
+        const auto edit = CodeEdit::edit(before, anchor, cursor, key, typed, language);
+        if (after.isNull()) {
+            QVERIFY(!edit);
+            return;
+        }
+        QVERIFY(edit);
+        const auto [expectedAnchor, expectedCursor] = positions(after);
+        QCOMPARE(before.replace(edit->from, edit->to - edit->from, edit->replacement), after);
+        QCOMPARE(edit->anchor, expectedAnchor);
+        QCOMPARE(edit->cursor, expectedCursor);
+    }
 
     void bubbleSortRecordsEveryStep() {
         Backend backend;
@@ -183,7 +310,7 @@ private slots:
         QCOMPARE(backend.noteA(), 2);
         QCOMPARE(backend.noteB(), 1);
         QCOMPARE(backend.marks(), (QList<int>{Backend::Plain, Backend::Comparing, Backend::Comparing}));
-        QCOMPARE(backend.code().at(backend.line()), QString("            if (a[j - 1] > a[j])"));
+        QCOMPARE(backend.code().at(backend.line()), QString("            if a[j - 1] > a[j]:"));
 
         backend.next();
         QCOMPARE(backend.note(), int(Backend::Swap));
@@ -239,6 +366,144 @@ private slots:
         QCOMPARE(sorted.last().writes, 0);
     }
 
+    void morrisTraversalRestoresTheTree() {
+        const auto steps = Backend::trace(Backend::Morris, {}, -1);
+        QVERIFY(steps.size() > 1);
+        const auto &first = steps.first();
+        const auto &last = steps.last();
+        QVERIFY(first.output.isEmpty());
+        QCOMPARE(last.output, (QList<int>{1, 2, 3, 4, 5, 6, 7}));
+        QCOMPARE(last.treeLeft, first.treeLeft);
+        QCOMPARE(last.treeRight, first.treeRight);
+        QCOMPARE(last.values, first.values);
+
+        int created = 0;
+        int removed = 0;
+        for (int i = 1; i < steps.size(); ++i) {
+            const auto &step = steps.at(i);
+            const auto &previous = steps.at(i - 1);
+            if (step.note == Backend::CreateThread || step.note == Backend::RemoveThread) {
+                QVERIFY(step.treePredecessor >= 0);
+                QVERIFY(step.treeCurrent >= 0);
+                auto expected = previous.treeRight;
+                if (step.note == Backend::CreateThread) {
+                    QCOMPARE(expected.at(step.treePredecessor), -1);
+                    expected[step.treePredecessor] = step.treeCurrent;
+                    ++created;
+                } else {
+                    QCOMPARE(expected.at(step.treePredecessor), step.treeCurrent);
+                    expected[step.treePredecessor] = -1;
+                    ++removed;
+                }
+                QCOMPARE(step.treeRight, expected);
+            } else {
+                QCOMPARE(step.treeRight, previous.treeRight);
+            }
+            QCOMPARE(step.treeLeft, first.treeLeft);
+            QCOMPARE(step.output, last.output.first(step.output.size()));
+            const bool visited = step.note == Backend::VisitWithoutLeft || step.note == Backend::VisitAfterLeft;
+            QCOMPARE(step.output.size(), previous.output.size() + (visited ? 1 : 0));
+        }
+        QCOMPARE(created, 3);
+        QCOMPARE(removed, created);
+    }
+
+    void morrisShapesAreValidAndRestoreTheirLinks() {
+        using Shape = Backend::TreeShape;
+        const QList<QList<int>> presetPreorders{
+            {4, 2, 1, 3, 6, 5, 7},
+            {9, 8, 7, 6, 5, 4, 3, 2, 1},
+            {1, 2, 3, 4, 5, 6, 7, 8, 9},
+            {6, 1, 5, 2, 4, 3},
+            {7, 5, 3, 2, 1, 4, 6, 8},
+            {2, 1, 4, 3, 5, 7, 6}
+        };
+        QSet<QList<int>> irregularTrees;
+        QSet<int> irregularSizes;
+        const auto verify = [&](Shape shape, quint32 seed) {
+            QRandomGenerator random(seed);
+            const auto steps = Backend::traceMorris(shape, random);
+            QVERIFY(steps.size() > 1);
+            const auto &first = steps.first();
+            const auto &last = steps.last();
+            const int size = first.values.size();
+            QVERIFY(size >= 5 && size <= 9);
+            QCOMPARE(first.treeLeft.size(), size);
+            QCOMPARE(first.treeRight.size(), size);
+            QList<int> inorder;
+            QSet<int> visited;
+            const std::function<void(int)> walk = [&](int node) {
+                if (node == -1)
+                    return;
+                QVERIFY(node >= 0 && node < size);
+                QVERIFY(!visited.contains(node));
+                visited.insert(node);
+                walk(first.treeLeft.at(node));
+                inorder << first.values.at(node);
+                walk(first.treeRight.at(node));
+            };
+            walk(0);
+            QCOMPARE(visited.size(), size);
+            for (int i = 1; i < size; ++i)
+                QVERIFY(inorder.at(i - 1) < inorder.at(i));
+            QCOMPARE(last.output, inorder);
+            QCOMPARE(last.treeLeft, first.treeLeft);
+            QCOMPARE(last.treeRight, first.treeRight);
+            QCOMPARE(last.note, int(Backend::TraversalDone));
+            for (const auto &step : steps) {
+                if (step.treeCurrent >= 0)
+                    QCOMPARE(step.noteA, first.values.at(step.treeCurrent));
+                if (step.treePredecessor >= 0)
+                    QCOMPARE(step.noteB, first.values.at(step.treePredecessor));
+                if (step.note == Backend::FollowThread)
+                    QCOMPARE(step.noteB, first.values.at(step.treeRight.at(step.treeCurrent)));
+            }
+
+            const auto preorder = treePreorder(first.values, first.treeLeft, first.treeRight);
+            if (shape == Shape::Irregular) {
+                QRandomGenerator sameSeed(seed);
+                const auto repeated = Backend::traceMorris(shape, sameSeed).first();
+                QCOMPARE(repeated.values, first.values);
+                QCOMPARE(repeated.treeLeft, first.treeLeft);
+                QCOMPARE(repeated.treeRight, first.treeRight);
+                irregularTrees.insert(preorder);
+                irregularSizes.insert(size);
+            } else {
+                QCOMPARE(preorder, presetPreorders.at(int(shape)));
+            }
+        };
+        for (int shape = int(Shape::Balanced); shape < int(Shape::Irregular); ++shape)
+            verify(Shape(shape), 0);
+        for (quint32 seed = 0; seed < 100; ++seed)
+            verify(Shape::Irregular, seed);
+        QVERIFY(irregularTrees.size() > 20);
+        QCOMPARE(irregularSizes, (QSet<int>{5, 6, 7, 8, 9}));
+    }
+
+    void shufflingMorrisChangesTheShapeAndRestartsPlayback() {
+        Backend backend;
+        backend.setAlgorithm(Backend::Morris);
+        QCOMPARE(backend.values(), (QList<int>{4, 2, 6, 1, 3, 5, 7}));
+        for (int i = 0; i < 50; ++i) {
+            const auto oldShape = treePreorder(backend.values(), backend.treeLeft(), backend.originalRight());
+            backend.next();
+            backend.toggle();
+            QVERIFY(backend.playing());
+            backend.shuffle();
+            QVERIFY(!backend.playing());
+            QCOMPARE(backend.step(), 0);
+            QCOMPARE(backend.note(), int(Backend::Start));
+            QCOMPARE(backend.treeRight(), backend.originalRight());
+            QVERIFY(backend.output().isEmpty());
+            QVERIFY(treePreorder(backend.values(), backend.treeLeft(), backend.originalRight()) != oldShape);
+        }
+        const auto lastShape = treePreorder(backend.values(), backend.treeLeft(), backend.originalRight());
+        backend.setAlgorithm(Backend::Bubble);
+        backend.shuffle();
+        backend.setAlgorithm(Backend::Morris);
+        QCOMPARE(treePreorder(backend.values(), backend.treeLeft(), backend.originalRight()), lastShape);
+    }
+
     void everyLanguageHasALineForEveryStep() {
         // Whatever line of the Python a step names, each other language shows
         // a line of its own for it, so the highlight never goes missing.
@@ -267,11 +532,11 @@ private slots:
         Backend backend;
         backend.setData({3, 1, 2});
         backend.next();
-        QCOMPARE(backend.language(), int(Backend::CSharp));
-        QCOMPARE(backend.code().at(backend.line()), QString("            if (a[j - 1] > a[j])"));
-        backend.setLanguage(Backend::Python);
-        QCOMPARE(backend.step(), 1);
+        QCOMPARE(backend.language(), int(Backend::Python));
         QCOMPARE(backend.code().at(backend.line()), QString("            if a[j - 1] > a[j]:"));
+        backend.setLanguage(Backend::CSharp);
+        QCOMPARE(backend.step(), 1);
+        QCOMPARE(backend.code().at(backend.line()), QString("            if (a[j - 1] > a[j])"));
         backend.setLanguage(Backend::Rust);
         QCOMPARE(backend.code().at(backend.line()), QString("            if a[j - 1] > a[j] {"));
         backend.setLanguage(Backend::TypeScript);
@@ -289,13 +554,17 @@ private slots:
         backend.setLanguage(Backend::CSharp);
         QCOMPARE(backend.code().at(backend.line()), QString("    var pivot = a[^1];"));
 
-        // The languages come in the order C#, Python, TypeScript, JavaScript, Rust.
-        backend.cycleLanguage(1);
+        backend.cycleLanguage(-1);
+        const QList<int> order{Backend::Python, Backend::CSharp, Backend::TypeScript, Backend::JavaScript, Backend::Rust};
+        const QStringList keys{"python", "csharp", "typescript", "javascript", "rust"};
+        for (int i = 0; i < order.size(); ++i) {
+            QCOMPARE(backend.language(), order.at(i));
+            QCOMPARE(Backend::languageKey(i), keys.at(i));
+            backend.cycleLanguage(1);
+        }
         QCOMPARE(backend.language(), int(Backend::Python));
-        backend.cycleLanguage(-2);
+        backend.cycleLanguage(-1);
         QCOMPARE(backend.language(), int(Backend::Rust));
-        backend.cycleLanguage(1);
-        QCOMPARE(backend.language(), int(Backend::CSharp));
     }
 
     void languageIsRemembered() {
@@ -303,7 +572,7 @@ private slots:
         const QString settings = dir.filePath("steplore/settings.ini");
         {
             Backend backend(nullptr, settings);
-            QCOMPARE(backend.language(), int(Backend::CSharp));
+            QCOMPARE(backend.language(), int(Backend::Python));
             backend.setLanguage(Backend::Rust);
         }
         {
@@ -311,10 +580,28 @@ private slots:
             QCOMPARE(backend.language(), int(Backend::Rust));
             QVERIFY(backend.code().first().startsWith("fn bubble_sort"));
         }
-        // It is kept by name, and a name nobody knows means the first language.
-        QVERIFY(write(settings, "[General]\nlanguage=cobol\n"));
-        Backend backend(nullptr, settings);
-        QCOMPARE(backend.language(), int(Backend::CSharp));
+        const QString savedCSharp = dir.filePath("saved-csharp.ini");
+        const QString savedPython = dir.filePath("saved-python.ini");
+        const QString unknown = dir.filePath("unknown.ini");
+        QVERIFY(write(savedCSharp, "[General]\nlanguage=csharp\n"));
+        QCOMPARE(Backend(nullptr, savedCSharp).language(), int(Backend::CSharp));
+        QVERIFY(write(savedPython, "[General]\nlanguage=python\n"));
+        QCOMPARE(Backend(nullptr, savedPython).language(), int(Backend::Python));
+        QVERIFY(write(unknown, "[General]\nlanguage=cobol\n"));
+        QCOMPARE(Backend(nullptr, unknown).language(), int(Backend::Python));
+    }
+
+    void playgroundDefaultsToPythonAndReadsExistingDrafts() {
+        QTemporaryDir dir;
+        const QString settings = dir.filePath("settings.ini");
+        QVERIFY(write(settings, "[playground]\nBubbleSort=csharp draft\npython\\BubbleSort=python draft\n"));
+        Playground playground(nullptr, settings);
+        QVERIFY(playground.example().startsWith("def bubble_sort("));
+        QCOMPARE(playground.source(), QString("python draft"));
+        playground.select(Backend::Bubble, Backend::CSharp);
+        QCOMPARE(playground.source(), QString("csharp draft"));
+        playground.select(Backend::Bubble);
+        QCOMPARE(playground.source(), QString("python draft"));
     }
 
     void binarySearchFindsTheTarget() {
@@ -577,7 +864,9 @@ private slots:
 
         Playground playground;
         for (int algorithm = 0; algorithm < Backend::AlgorithmCount; ++algorithm) {
-            playground.select(algorithm);
+            if (!Backend::supportsPractice(algorithm))
+                continue;
+            playground.select(algorithm, Backend::CSharp);
             playground.setSource(playground.example());
             playground.run("4, -3, 2, 9, -3, 0", "-3");
             QTRY_VERIFY_WITH_TIMEOUT(!playground.busy(), 30000);
@@ -599,7 +888,7 @@ private slots:
             QCOMPARE(player->note(), int(algorithm == Backend::BinarySearch ? Backend::Found : Backend::Done));
         }
 
-        playground.select(Backend::Bubble);
+        playground.select(Backend::Bubble, Backend::CSharp);
         playground.setSource("static void BubbleSort(TracedArray a) { a[0] = 7; }");
         playground.run("3 1 2", "");
         QTRY_VERIFY_WITH_TIMEOUT(!playground.busy(), 30000);
@@ -654,6 +943,8 @@ private slots:
 
         Playground playground;
         for (int algorithm = 0; algorithm < Backend::AlgorithmCount; ++algorithm) {
+            if (!Backend::supportsPractice(algorithm))
+                continue;
             playground.select(algorithm, language);
             playground.setSource(playground.example());
             playground.run("4, -3, 2, 9, -3, 0", "-3");
@@ -684,8 +975,9 @@ private slots:
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend;
+        Backend backend(nullptr, {}, Backend::NoAlgorithm);
         Playground playground(nullptr, dir.filePath("practice.ini"));
+        CodeEdit codeEdit;
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -697,6 +989,7 @@ private slots:
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("playground", &playground);
+        engine.rootContext()->setContextProperty("codeEdit", &codeEdit);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -704,7 +997,123 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
+        QTest::failOnWarning(QRegularExpression(".*Ambiguous shortcut.*"));
 
+        const auto categories = window->property("categories").value<QJSValue>().toVariant().toMap();
+        const auto algorithms = window->property("algorithms").value<QJSValue>().toVariant().toList();
+        QCOMPARE(algorithms.size(), Backend::AlgorithmCount);
+        for (const auto &algorithm : algorithms) {
+            const auto category = algorithm.toMap().value("category").toString();
+            QVERIFY(!category.isEmpty());
+            QVERIFY(categories.contains(category));
+            QVERIFY(!algorithm.toMap().value("description").toString().trimmed().isEmpty());
+        }
+        const auto item = [&](const QString &name) { return shown(window->contentItem(), name); };
+        const auto focused = [&](const QString &name) {
+            auto *target = item(name);
+            return target && target->hasActiveFocus();
+        };
+        const auto click = [&](const QString &name) {
+            // Navigation swaps the visible layouts before Qt polishes their geometry.
+            QSignalSpy frame(window, &QQuickWindow::afterAnimating);
+            window->update();
+            QVERIFY(frame.wait());
+            auto *target = item(name);
+            QVERIFY(target && target->isVisible());
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
+        };
+        const auto key = [&](Qt::Key k, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+            QTest::keyClick(window, k, mods);
+        };
+        const auto verifyCategory = [&](const QString &category, const QString &row) {
+            QCOMPARE(window->property("selectedCategory").toString(), category);
+            QCOMPARE(backend.algorithm(), int(Backend::NoAlgorithm));
+            QCOMPARE(backend.stepCount(), 0);
+            QVERIFY(!backend.playing());
+            QVERIFY(!item("note")->isVisible());
+            QVERIFY(focused(row));
+        };
+        const auto verifyCategoryShortcutsRemoved = [&] {
+            const auto category = window->property("selectedCategory").toString();
+            const int algorithm = backend.algorithm();
+            const int language = backend.language();
+            const auto *focus = window->activeFocusItem();
+            const auto verifyNavigation = [&] {
+                QCOMPARE(window->property("selectedCategory").toString(), category);
+                QCOMPARE(backend.algorithm(), algorithm);
+                QCOMPARE(window->activeFocusItem(), focus);
+                QVERIFY(window->property("keyPrefix").toString().isEmpty());
+            };
+
+            key(Qt::Key_BracketRight);
+            verifyNavigation();
+            key(Qt::Key_BracketLeft);
+            verifyNavigation();
+            QCOMPARE(backend.language(), language);
+            key(Qt::Key_G);
+            key(Qt::Key_T);
+            verifyNavigation();
+            QCOMPARE(backend.language(), algorithm == Backend::NoAlgorithm
+                                             ? language : (language + 1) % Backend::LanguageCount);
+            key(Qt::Key_G);
+            key(Qt::Key_T, Qt::ShiftModifier);
+            verifyNavigation();
+            QCOMPARE(backend.language(), language);
+        };
+
+        verifyCategory({}, "category-sorting");
+        QCOMPARE(item("category-sorting")->property("text").toString(), QString("Sorting"));
+        QCOMPARE(item("category-sorting")->property("detail").toString(), QString("Bars  ·  5 algorithms"));
+        QVERIFY(item("category-sorting")->property("names").toString().contains("Quick sort"));
+        QCOMPARE(item("category-search")->property("detail").toString(), QString("Array and pointers  ·  1 algorithm"));
+        key(Qt::Key_Space);
+        key(Qt::Key_F2);
+        verifyCategory({}, "category-sorting");
+
+        key(Qt::Key_J);
+        QVERIFY(focused("category-search"));
+        key(Qt::Key_Right);
+        QVERIFY(focused("category-traversal"));
+        key(Qt::Key_G);
+        key(Qt::Key_G);
+        QVERIFY(focused("category-sorting"));
+        const auto layoutDirection = QGuiApplication::layoutDirection();
+        QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        key(Qt::Key_Left);
+        const bool movedLeft = focused("category-search");
+        key(Qt::Key_Right);
+        QGuiApplication::setLayoutDirection(layoutDirection);
+        QVERIFY(movedLeft);
+        QVERIFY(focused("category-sorting"));
+        key(Qt::Key_G, Qt::ShiftModifier);
+        QVERIFY(focused("category-traversal"));
+        verifyCategoryShortcutsRemoved();
+        key(Qt::Key_K);
+        QVERIFY(focused("category-search"));
+        key(Qt::Key_K);
+        verifyCategory({}, "category-sorting");
+
+        key(Qt::Key_2);
+        verifyCategory("search", "tab5");
+        QVERIFY(!item("tab0"));
+        QVERIFY(item("tab5")->property("detail").toString().contains("O(log n)"));
+        key(Qt::Key_2);
+        verifyCategory("search", "tab5");
+        verifyCategoryShortcutsRemoved();
+        key(Qt::Key_1);
+        QCOMPARE(backend.algorithm(), int(Backend::BinarySearch));
+        QCOMPARE(item("breadcrumb")->property("text").toString(), QString("Binary search › Binary search"));
+        key(Qt::Key_Escape);
+        verifyCategory("search", "tab5");
+        key(Qt::Key_Escape);
+        verifyCategory({}, "category-search");
+
+        key(Qt::Key_K);
+        key(Qt::Key_L);
+        verifyCategory("sorting", "tab0");
+        key(Qt::Key_Return);
+        QCOMPARE(backend.algorithm(), int(Backend::Bubble));
         backend.setData({2, 3, 1}, 2);
         QVERIFY(shown(window->contentItem(), "note"));
         auto *note = shown(window->contentItem(), "note");
@@ -714,7 +1123,8 @@ private slots:
         QCOMPARE(note->property("text").toString(), QString("Compare 3 and 1."));
         QCOMPARE(shown(window->contentItem(), "stepLabel")->property("text").toString(),
                  QString("Step 2 of %1").arg(backend.stepCount()));
-        QVERIFY(shown(window->contentItem(), "line6")->property("current").toBool());
+        QCOMPARE(backend.line(), 3);
+        QVERIFY(shown(window->contentItem(), "line3")->property("current").toBool());
         QTest::keyClick(window, Qt::Key_L);
         QCOMPARE(note->property("text").toString(), QString("Swap 3 and 1."));
         QCOMPARE(shown(window->contentItem(), "writes")->property("text").toString(), QString("Writes: 2"));
@@ -738,6 +1148,23 @@ private slots:
         QTest::keyClick(window, Qt::Key_Home);
         QCOMPARE(backend.step(), 0);
 
+        QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
+        QCOMPARE(backend.step(), 5);
+        QTest::keyClick(window, Qt::Key_U, Qt::ControlModifier);
+        QCOMPARE(backend.step(), 0);
+        QTest::keyClick(window, Qt::Key_U, Qt::ControlModifier);
+        QCOMPARE(backend.step(), 0);
+        QTest::keyClick(window, Qt::Key_G, Qt::ShiftModifier);
+        QVERIFY(backend.finished());
+        QTest::keyClick(window, Qt::Key_G);
+        QVERIFY(backend.finished());
+        QTest::keyClick(window, Qt::Key_G);
+        QCOMPARE(backend.step(), 0);
+        QTest::keyClick(window, Qt::Key_Dollar, Qt::ShiftModifier);
+        QVERIFY(backend.finished());
+        QTest::keyClick(window, Qt::Key_0);
+        QCOMPARE(backend.step(), 0);
+
         QTest::keyClick(window, '+');
         QCOMPARE(backend.speed(), 4);
         QTest::keyClick(window, '-');
@@ -745,13 +1172,62 @@ private slots:
 
         // T walks through the languages, and a click picks one.
         QCOMPARE(shown(window->contentItem(), "code0")->property("text").toString(),
-                 QString("static void BubbleSort(Span<int> a)"));
-        QTest::keyClick(window, Qt::Key_T);
-        QCOMPARE(backend.language(), int(Backend::Python));
-        QCOMPARE(shown(window->contentItem(), "code0")->property("text").toString(),
                  QString("def bubble_sort(a: list[int]) -> None:"));
-        QTest::keyClick(window, Qt::Key_T, Qt::ShiftModifier);
+        QTest::keyClick(window, Qt::Key_T);
         QCOMPARE(backend.language(), int(Backend::CSharp));
+        QCOMPARE(shown(window->contentItem(), "code0")->property("text").toString(),
+                 QString("static void BubbleSort(Span<int> a)"));
+        QTest::keyClick(window, Qt::Key_T, Qt::ShiftModifier);
+        QCOMPARE(backend.language(), int(Backend::Python));
+        QTest::keyClick(window, Qt::Key_G);
+        QTest::keyClick(window, Qt::Key_L);
+        QTest::keyClick(window, Qt::Key_T);
+        QCOMPARE(backend.language(), int(Backend::CSharp));
+        QCOMPARE(backend.algorithm(), int(Backend::Bubble));
+        QTest::keyClick(window, Qt::Key_G);
+        QTRY_VERIFY_WITH_TIMEOUT(window->property("keyPrefix").toString().isEmpty(), 1500);
+        QTest::keyClick(window, Qt::Key_T, Qt::ShiftModifier);
+        QCOMPARE(backend.language(), int(Backend::Python));
+        QCOMPARE(backend.algorithm(), int(Backend::Bubble));
+
+        key(Qt::Key_J);
+        QCOMPARE(backend.algorithm(), int(Backend::Selection));
+        key(Qt::Key_Space);
+        QVERIFY(backend.playing());
+        verifyCategoryShortcutsRemoved();
+        QVERIFY(backend.playing());
+        key(Qt::Key_Escape);
+        verifyCategory("sorting", "tab1");
+        key(Qt::Key_Escape);
+        verifyCategory({}, "category-sorting");
+        key(Qt::Key_2);
+        verifyCategory("search", "tab5");
+        key(Qt::Key_Escape);
+        key(Qt::Key_3);
+        verifyCategory("traversal", "tab6");
+        key(Qt::Key_Escape);
+        key(Qt::Key_1);
+        verifyCategory("sorting", "tab1");
+        QCOMPARE(backend.language(), int(Backend::Python));
+        key(Qt::Key_G, Qt::ShiftModifier);
+        QVERIFY(focused("tab4"));
+        key(Qt::Key_G);
+        key(Qt::Key_G);
+        QVERIFY(focused("tab0"));
+        key(Qt::Key_G, Qt::ShiftModifier);
+        key(Qt::Key_Up);
+        QVERIFY(focused("tab3"));
+        key(Qt::Key_H);
+        verifyCategory({}, "category-sorting");
+        key(Qt::Key_Return);
+        verifyCategory("sorting", "tab1");
+        key(Qt::Key_Up);
+        key(Qt::Key_Down);
+        key(Qt::Key_L);
+        QCOMPARE(backend.algorithm(), int(Backend::Selection));
+        key(Qt::Key_K);
+        QCOMPARE(backend.algorithm(), int(Backend::Bubble));
+
         auto *rust = shown(window->contentItem(), "language4");
         QVERIFY(rust);
         QCOMPARE(rust->property("text").toString(), QString("Rust"));
@@ -759,30 +1235,46 @@ private slots:
         QTRY_COMPARE(backend.language(), int(Backend::Rust));
         QVERIFY(rust->property("active").toBool());
 
-        // The number keys choose the algorithm; the search shows its target.
-        auto *target = shown(window->contentItem(), "targetLine");
+        // Numbers address the current category, and the search shows its target.
+        auto *target = item("targetLine");
         QVERIFY(!target->isVisible());
-        QTest::keyClick(window, Qt::Key_6);
+        key(Qt::Key_6);
+        QCOMPARE(backend.algorithm(), int(Backend::Bubble));
+        key(Qt::Key_Escape);
+        key(Qt::Key_Escape);
+        key(Qt::Key_2);
+        verifyCategory("search", "tab5");
+        key(Qt::Key_1);
         QCOMPARE(backend.algorithm(), int(Backend::BinarySearch));
         QVERIFY(target->isVisible());
         QCOMPARE(note->property("text").toString(),
                  QString("Find 2 in the sorted list. Press Space to play, or → for one step."));
-        QVERIFY(shown(window->contentItem(), "tab5")->property("active").toBool());
-        // Best, average, and worst time, then space, for the algorithm chosen.
-        QCOMPARE(shown(window->contentItem(), "complexity0")->property("text").toString(), QString("O(1)"));
-        QCOMPARE(shown(window->contentItem(), "complexity2")->property("text").toString(), QString("O(log n)"));
-        QTest::keyClick(window, Qt::Key_5);
-        QCOMPARE(shown(window->contentItem(), "complexity1")->property("text").toString(), QString("O(n log n)"));
-        QCOMPARE(shown(window->contentItem(), "complexity2")->property("text").toString(), QString("O(n²)"));
-        QCOMPARE(shown(window->contentItem(), "complexity3")->property("text").toString(), QString("O(log n)"));
+        QCOMPARE(item("complexity0")->property("text").toString(), QString("O(1)"));
+        QCOMPARE(item("complexity2")->property("text").toString(), QString("O(log n)"));
+        key(Qt::Key_Escape);
+        key(Qt::Key_Escape);
+        key(Qt::Key_1);
+        verifyCategory("sorting", "tab0");
+        key(Qt::Key_5);
+        QCOMPARE(backend.algorithm(), int(Backend::Quick));
+        QCOMPARE(item("complexity1")->property("text").toString(), QString("O(n log n)"));
+        QCOMPARE(item("complexity2")->property("text").toString(), QString("O(n²)"));
+        QCOMPARE(item("complexity3")->property("text").toString(), QString("O(log n)"));
+        key(Qt::Key_2);
+        QCOMPARE(backend.algorithm(), int(Backend::Selection));
+        key(Qt::Key_5);
+        QCOMPARE(backend.algorithm(), int(Backend::Quick));
 
-        // A click on a tab does the same, and R deals new numbers.
-        auto *tab = shown(window->contentItem(), "tab1");
-        QTest::mouseClick(window, Qt::LeftButton, {}, tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2)).toPoint());
+        // The breadcrumb's back button returns to the category, where rows are clickable.
+        QTRY_VERIFY(item("demoBack")->width() > 0);
+        click("demoBack");
+        verifyCategory("sorting", "tab4");
+        QTRY_VERIFY(item("tab1")->width() > 0 && item("tab1")->y() > item("tab0")->y());
+        click("tab1");
         QTRY_COMPARE(backend.algorithm(), int(Backend::Selection));
-        QTest::keyClick(window, Qt::Key_R);
+        key(Qt::Key_R);
         QCOMPARE(backend.size(), 16);
-        QVERIFY(shown(window->contentItem(), "bar15"));
+        QVERIFY(item("bar15"));
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');
@@ -792,11 +1284,6 @@ private slots:
         QTRY_VERIFY(!help->property("visible").toBool());
 
         // The buttons beside the speed change it, and stop at its two ends.
-        auto click = [&](const QString &name) {
-            QQuickItem *item = shown(window->contentItem(), name);
-            QTest::mouseClick(window, Qt::LeftButton, {},
-                              item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
-        };
         QVERIFY(shown(window->contentItem(), "faster") && shown(window->contentItem(), "slower"));
         QCOMPARE(backend.speed(), 3);
         click("faster");
@@ -823,7 +1310,7 @@ private slots:
         QCOMPARE(exampleTab->property("text").toString(), QString("View examples"));
         QCOMPARE(practiceTab->property("text").toString(), QString("Write code"));
         QVERIFY(exampleTab->property("active").toBool());
-        click("language0");
+        click("language1");
         click("practiceTab");
         QTRY_VERIFY(shown(window->contentItem(), "practiceEditor"));
         QVERIFY(practiceTab->property("active").toBool());
@@ -834,6 +1321,31 @@ private slots:
         auto *bars = shown(window->contentItem(), "bars");
         QVERIFY(bars->hasActiveFocus());
         QCOMPARE(playground.player()->speed(), backend.speed());
+        QTest::keyClick(window, Qt::Key_A);
+        QVERIFY(editor->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTest::keyClick(window, Qt::Key_I);
+        QVERIFY(editor->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_W);
+        QVERIFY(editor->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QVERIFY(input->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_H);
+        QVERIFY(input->hasActiveFocus());
+        QCOMPARE(input->property("text").toString(), QString("h"));
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QVERIFY(input->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_P);
+        QVERIFY(input->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+
         QTest::keyClick(window, Qt::Key_F6);
         QVERIFY(editor->hasActiveFocus());
         QTest::keyClick(window, Qt::Key_F6);
@@ -857,16 +1369,20 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(bars->hasActiveFocus());
         const QString csharpDraft = playground.source();
-        const QStringList labels{"C#", "Python", "TypeScript", "JavaScript", "Rust"};
+        auto *arrayHint = shown(window->contentItem(), "practiceArrayHint");
+        QVERIFY(arrayHint && arrayHint->isVisible());
+        QVERIFY(arrayHint->property("text").toString().contains("CopyFrom"));
+        const QStringList labels{"Python", "C#", "TypeScript", "JavaScript", "Rust"};
         for (int language = 0; language < labels.size(); ++language)
             QCOMPARE(shown(window->contentItem(), QString("language%1").arg(language))->property("text").toString(), labels.at(language));
-        QTest::keyClick(window, Qt::Key_T);
+        QTest::keyClick(window, Qt::Key_T, Qt::ShiftModifier);
         QCOMPARE(backend.language(), int(Backend::Python));
         QVERIFY(editor->property("text").toString().startsWith("def selection_sort("));
+        QVERIFY(!arrayHint->isVisible());
         click("language2");
         QCOMPARE(backend.language(), int(Backend::TypeScript));
         QVERIFY(editor->property("text").toString().startsWith("function selectionSort(a: number[])"));
-        click("language0");
+        click("language1");
         QCOMPARE(editor->property("text").toString(), csharpDraft);
         QCOMPARE(input->property("text").toString(), QString("5"));
         Backend *practicePlayer = playground.player();
@@ -892,7 +1408,13 @@ private slots:
         QCOMPARE(playground.source(), draft);
         QCOMPARE(input->property("text").toString(), playground.input());
 
-        QTest::keyClick(window, Qt::Key_6);
+        key(Qt::Key_Escape);
+        verifyCategory("sorting", "tab1");
+        key(Qt::Key_Escape);
+        key(Qt::Key_2);
+        verifyCategory("search", "tab5");
+        key(Qt::Key_1);
+        key(Qt::Key_F2);
         QTRY_VERIFY(editor->property("text").toString().startsWith("static int BinarySearch(TracedArray a, int target)"));
         QTest::keyClick(window, Qt::Key_F3);
         auto *example = shown(window->contentItem(), "practiceExample");
@@ -919,6 +1441,181 @@ private slots:
         QTRY_VERIFY(shown(window->contentItem(), "code0"));
         QVERIFY(exampleTab->property("active").toBool());
         QVERIFY(!practiceTab->property("active").toBool());
+
+        QTest::keyClick(window, Qt::Key_F2);
+        QTest::keyClick(window, Qt::Key_F6);
+        QVERIFY(editor->hasActiveFocus());
+        playground.setSource("a\nb");
+        QVERIFY(QMetaObject::invokeMethod(editor, "select", Q_ARG(int, 3), Q_ARG(int, 0)));
+        QTest::keyClick(window, Qt::Key_Tab);
+        const QString indent = backend.language() == Backend::TypeScript || backend.language() == Backend::JavaScript
+            ? "  " : "    ";
+        QCOMPARE(playground.source(), indent + "a\n" + indent + "b");
+        QCOMPARE(editor->property("selectedText").toString(), playground.source());
+        QCOMPARE(editor->property("cursorPosition").toInt(), 0);
+        QVERIFY(editor->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Tab, Qt::ShiftModifier);
+        QCOMPARE(playground.source(), QString("a\nb"));
+        QCOMPARE(editor->property("selectedText").toString(), playground.source());
+        QVERIFY(editor->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(playground.source(), indent + "a\n" + indent + "b");
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(playground.source(), QString("a\nb"));
+
+        playground.setSource("a");
+        editor->setProperty("cursorPosition", 1);
+        QTest::keyClick(window, 'x');
+        QTest::keyClick(window, '{');
+        QCOMPARE(playground.source(), QString("ax{}"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(playground.source(), "ax{\n" + indent + "\n}");
+        QCOMPARE(editor->property("cursorPosition").toInt(), 4 + indent.size());
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(playground.source(), QString("ax{}"));
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(playground.source(), QString("ax"));
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(playground.source(), QString("a"));
+
+        const QString longLine(300, 'x');
+        playground.setSource(longLine);
+        auto *practiceFlickable = editor->parentItem()->parentItem();
+        QTRY_VERIFY(practiceFlickable->property("contentWidth").toReal() > practiceFlickable->width());
+        QCOMPARE(editor->property("lineCount").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_End);
+        QTRY_VERIFY(practiceFlickable->property("contentX").toReal() > 0);
+        QTest::keyClick(window, Qt::Key_F3);
+        QVERIFY(example->hasActiveFocus());
+        example->setProperty("text", longLine);
+        auto *exampleFlickable = example->parentItem()->parentItem();
+        QTRY_VERIFY(exampleFlickable->property("contentWidth").toReal() > exampleFlickable->width());
+        QCOMPARE(example->property("lineCount").toInt(), 1);
+        const QPointF wheelPosition = exampleFlickable->mapToScene(QPointF(50, 50));
+        QWheelEvent wheel(wheelPosition, window->mapToGlobal(wheelPosition.toPoint()), {}, {-120, 0},
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &wheel);
+        QTRY_VERIFY(exampleFlickable->property("contentX").toReal() > 0);
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(example->property("text").toString(), longLine);
+        QCOMPARE(playground.source(), longLine);
+
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(bars->hasActiveFocus());
+        key(Qt::Key_Escape);
+        verifyCategory("search", "tab5");
+        key(Qt::Key_Escape);
+        verifyCategory({}, "category-search");
+        QTRY_VERIFY(item("category-traversal")->width() > 0);
+        click("category-traversal");
+        verifyCategory("traversal", "tab6");
+        QVERIFY(!item("tab1"));
+        QTRY_VERIFY(item("categoryBack")->width() > 0);
+        click("categoryBack");
+        verifyCategory({}, "category-traversal");
+        key(Qt::Key_Enter);
+        verifyCategory("traversal", "tab6");
+        QTRY_VERIFY(item("tab6")->width() > 0 && item("tab6")->y() > 0);
+        click("tab6");
+        QCOMPARE(backend.algorithm(), int(Backend::Morris));
+        QCOMPARE(window->property("selectedCategory").toString(), QString("traversal"));
+        QVERIFY(!practiceTab->isEnabled());
+        QVERIFY(!shown(window->contentItem(), "bar0"));
+        auto *tree = shown(window->contentItem(), "traversalTree");
+        QVERIFY(tree && tree->isVisible());
+        auto *thread = shown(tree, "thread4");
+        QVERIFY(thread && !thread->isVisible());
+        QCOMPARE(backend.step(), 0);
+        QTest::keyClick(window, Qt::Key_Right);
+        QCOMPARE(backend.step(), 1);
+        QCOMPARE(backend.treePredecessor(), 1);
+        QVERIFY(shown(tree, "treeNode0")->property("current").toBool());
+        QVERIFY(shown(tree, "treeNode1")->property("predecessor").toBool());
+        QTest::keyClick(window, Qt::Key_Right);
+        QTest::keyClick(window, Qt::Key_Right);
+        QVERIFY(thread->isVisible());
+        QVERIFY(note->property("text").toString().contains("Make a thread from 3 back to 4"));
+        while (!backend.finished() && backend.note() != Backend::RemoveThread)
+            backend.next();
+        auto *firstRemoved = shown(tree, "thread" + QString::number(backend.treePredecessor()));
+        QVERIFY(firstRemoved && !firstRemoved->isVisible());
+        QVERIFY(note->property("text").toString().contains("Remove it."));
+        QTest::keyClick(window, Qt::Key_End);
+        QVERIFY(!thread->isVisible());
+        QCOMPARE(shown(tree, "inorderOutput")->property("text").toString(),
+                 QString("Inorder output: 1 → 2 → 3 → 4 → 5 → 6 → 7"));
+        key(Qt::Key_Escape);
+        key(Qt::Key_Escape);
+        key(Qt::Key_1);
+        verifyCategory("sorting", "tab1");
+        key(Qt::Key_1);
+        QCOMPARE(backend.algorithm(), int(Backend::Bubble));
+        key(Qt::Key_Escape);
+        key(Qt::Key_Escape);
+        key(Qt::Key_3);
+        verifyCategory("traversal", "tab6");
+        key(Qt::Key_1);
+        QCOMPARE(backend.algorithm(), int(Backend::Morris));
+        tree = shown(window->contentItem(), "traversalTree");
+        QVERIFY(tree && tree->isVisible());
+
+        const auto treeLinks = [&] { return qMakePair(backend.treeLeft(), backend.originalRight()); };
+        const auto initialLinks = treeLinks();
+        QTest::keyClick(window, Qt::Key_R);
+        QVERIFY(treeLinks() != initialLinks);
+        QCOMPARE(backend.step(), 0);
+        const auto shuffledLinks = treeLinks();
+        QVERIFY(shown(window->contentItem(), "shuffle")->isVisible());
+        click("shuffle");
+        QVERIFY(treeLinks() != shuffledLinks);
+        QCOMPARE(backend.step(), 0);
+
+        // Every preset and a seeded irregular tree fit at the minimum window size.
+        const QSizeF originalTreeSize = tree->size();
+        window->resize(window->minimumWidth(), window->minimumHeight());
+        QTRY_VERIFY(tree->width() < originalTreeSize.width() && tree->height() < originalTreeSize.height());
+        QRandomGenerator random(42);
+        for (int shape = 0; shape < int(Backend::TreeShape::Count); ++shape) {
+            const auto steps = Backend::traceMorris(Backend::TreeShape(shape), random);
+            backend.setRecording(steps, -1);
+            QList<QRectF> bounds;
+            QList<QQuickItem *> nodes;
+            QList<QQuickItem *> threads;
+            for (int i = 0; i < backend.size(); ++i) {
+                auto *node = shown(tree, "treeNode" + QString::number(i));
+                auto *link = shown(tree, "thread" + QString::number(i));
+                QVERIFY(node && link);
+                QTRY_VERIFY(node->width() > 0);
+                const QRectF box(node->position(), node->size());
+                QVERIFY(QRectF(QPointF(), node->parentItem()->size()).contains(box));
+                for (const QRectF &other : bounds)
+                    QVERIFY(!other.intersects(box));
+                bounds << box;
+                nodes << node;
+                threads << link;
+            }
+            for (int step = 0; step < steps.size(); ++step) {
+                backend.seek(step);
+                for (int i = 0; i < nodes.size(); ++i) {
+                    QCOMPARE(QRectF(nodes.at(i)->position(), nodes.at(i)->size()), bounds.at(i));
+                    const int destination = steps.at(step).treeRight.at(i);
+                    const bool threaded = destination >= 0 && destination != steps.first().treeRight.at(i);
+                    QCOMPARE(threads.at(i)->isVisible(), threaded);
+                }
+                if (backend.line() >= 0) {
+                    auto *line = shown(window->contentItem(), "line" + QString::number(backend.line()));
+                    QVERIFY(line && line->property("current").toBool());
+                }
+            }
+        }
+
+        QSignalSpy quit(&engine, &QQmlEngine::quit);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ShiftModifier);
+        QCOMPARE(quit.count(), 0);
+        QTest::keyClick(window, Qt::Key_Z, Qt::ShiftModifier);
+        QTRY_COMPARE(quit.count(), 1);
+        QTest::keyClick(window, Qt::Key_Q);
+        QTRY_COMPARE(quit.count(), 2);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

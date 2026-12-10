@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQml.Models
 
 ApplicationWindow {
     id: win
@@ -22,13 +23,28 @@ ApplicationWindow {
 
     property bool practiceMode: false
     property bool showingExample: false
+    property string selectedCategory: ""
+    property var lastViewed: ({})
+    readonly property var currentAlgorithm: algorithms[backend.algorithm]
+    readonly property bool inDemo: currentAlgorithm !== undefined
+    readonly property bool onHome: selectedCategory === ""
+    readonly property bool treeDemo: currentAlgorithm?.visualization === "tree"
+    readonly property bool searchDemo: currentAlgorithm?.visualization === "search"
     readonly property var player: practiceMode ? playground.player : backend
     readonly property bool textFocused: practiceMode && (practiceEditor.activeFocus || exampleEditor.activeFocus
         || practiceInput.activeFocus || practiceTarget.activeFocus || diagnostics.activeFocus)
-    readonly property bool playbackKeys: !help.visible && !textFocused
+    readonly property bool navigationKeys: !help.visible && !textFocused
+    readonly property bool playbackKeys: inDemo && navigationKeys
+    readonly property var browseButtons: onHome ? categoryButtons : algorithmButtons
+    property string keyPrefix: ""
+
+    Component.onCompleted: categoryButtons.itemAt(0).forceActiveFocus()
+
+    onActiveFocusItemChanged: clearKeyPrefix()
+    onActiveChanged: clearKeyPrefix()
 
     function setPracticeMode(practice) {
-        if (practice === practiceMode)
+        if (practice === practiceMode || (practice && !backend.practiceAvailable))
             return
         const speed = player.speed
         player.seek(player.step)
@@ -42,7 +58,7 @@ ApplicationWindow {
 
     function cycleFocus(direction) {
         const zones = [bars, showingExample ? exampleEditor : practiceEditor, practiceInput]
-        if (backend.algorithm === 5)
+        if (searchDemo)
             zones.push(practiceTarget)
         const index = zones.findIndex(zone => zone.activeFocus)
         const next = index < 0 ? 0 : (index + direction + zones.length) % zones.length
@@ -75,10 +91,144 @@ ApplicationWindow {
             backend.shuffle()
     }
 
+    function openCategory(category) {
+        if (inDemo) {
+            if (playground.busy)
+                playground.stop()
+            if (practiceMode)
+                setPracticeMode(false)
+            backend.clearAlgorithm()
+        }
+        selectedCategory = category
+        const index = categoryAlgorithms.findIndex(entry => entry.index === lastViewed[category])
+        algorithmButtons.itemAt(Math.max(index, 0))?.forceActiveFocus()
+    }
+
+    function goUp() {
+        if (textFocused) {
+            bars.forceActiveFocus()
+        } else if (inDemo) {
+            openCategory(selectedCategory)
+        } else if (!onHome) {
+            const index = categoryKeys.indexOf(selectedCategory)
+            selectedCategory = ""
+            categoryButtons.itemAt(index).forceActiveFocus()
+        }
+    }
+
+    function chooseAlgorithm(algorithm) {
+        if (!algorithm || playground.busy)
+            return
+        lastViewed[selectedCategory] = algorithm.index
+        backend.algorithm = algorithm.index
+        bars.forceActiveFocus()
+    }
+
+    function focusedEntry() {
+        for (let i = 0; i < browseButtons.count; ++i) {
+            if (browseButtons.itemAt(i)?.activeFocus)
+                return i
+        }
+        return -1
+    }
+
+    function moveBrowseFocus(direction) {
+        const index = focusedEntry()
+        browseButtons.itemAt(index < 0 ? (direction < 0 ? browseButtons.count - 1 : 0)
+                                     : index + direction)?.forceActiveFocus()
+    }
+
+    function chooseNumber(index) {
+        if (onHome) {
+            if (categoryKeys[index] !== undefined)
+                openCategory(categoryKeys[index])
+        } else {
+            chooseAlgorithm(categoryAlgorithms[index])
+        }
+    }
+
+    function changeAlgorithm(direction) {
+        const index = categoryAlgorithms.indexOf(currentAlgorithm)
+        chooseAlgorithm(categoryAlgorithms[index + direction])
+    }
+
+    function jumpToBoundary(last) {
+        if (inDemo)
+            player.seek(last ? player.stepCount - 1 : 0)
+        else
+            browseButtons.itemAt(last ? browseButtons.count - 1 : 0)?.forceActiveFocus()
+    }
+
+    function clearKeyPrefix() {
+        keyPrefix = ""
+        prefixTimeout.stop()
+    }
+
+    function startKeyPrefix(prefix) {
+        keyPrefix = prefix
+        prefixTimeout.restart()
+    }
+
+    function cancelUnmatchedPrefix(event) {
+        // Check before shortcuts activate, or on key press if a text control
+        // claimed ShortcutOverride. Leave matching keys for their handlers.
+        const key = event.key
+        if (!keyPrefix || [Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta].includes(key))
+            return
+        const mods = event.modifiers
+        const plain = mods === Qt.NoModifier
+        const shift = mods === Qt.ShiftModifier
+        if (keyPrefix === "g" && plain && key === Qt.Key_G)
+            return
+        if (keyPrefix === "Z" && shift && key === Qt.Key_Z)
+            return
+        if (keyPrefix === "Ctrl+W" && ((mods === Qt.ControlModifier && key === Qt.Key_W)
+                || (!textFocused && plain && [Qt.Key_W, Qt.Key_H, Qt.Key_L, Qt.Key_P].includes(key))))
+            return
+        clearKeyPrefix()
+    }
+
+    function cycleVimFocus(direction) {
+        clearKeyPrefix()
+        cycleFocus(direction)
+    }
+
+    function vimHorizontal(direction) {
+        if (keyPrefix === "Ctrl+W") {
+            cycleVimFocus(direction)
+        } else if (inDemo) {
+            moveHorizontally(direction)
+        } else if (direction > 0) {
+            browseButtons.itemAt(focusedEntry())?.clicked()
+        } else {
+            goUp()
+        }
+    }
+
+    function vimVertical(direction) {
+        if (inDemo)
+            changeAlgorithm(direction)
+        else
+            moveBrowseFocus(direction)
+    }
+
+    function moveHorizontally(direction) {
+        if (!inDemo)
+            moveBrowseFocus(rightToLeft ? -direction : direction)
+        else if (direction > 0)
+            player.next()
+        else
+            player.previous()
+    }
+
+    Timer { id: prefixTimeout; interval: 1000; onTriggered: win.clearKeyPrefix() }
+
     Connections {
         target: backend
         function onAlgorithmChanged() {
-            if (win.practiceMode)
+            if (!backend.practiceAvailable)
+                win.setPracticeMode(false)
+            else if (win.practiceMode)
                 playground.select(backend.algorithm, backend.language)
             win.showingExample = false
         }
@@ -88,31 +238,43 @@ ApplicationWindow {
         }
     }
 
-    // In the order of Backend::Algorithm.
-    readonly property var names: [
-        qsTr("Bubble sort"), qsTr("Selection sort"), qsTr("Insertion sort"),
-        qsTr("Merge sort"), qsTr("Quick sort"), qsTr("Binary search")
-    ]
-    readonly property var ideas: [
-        qsTr("Swap neighbours that are out of order, from right to left, so the smallest values settle at the front first."),
-        qsTr("Find the smallest value that is left and put it at the front."),
-        qsTr("Take the next value and slide it left into the sorted part."),
-        qsTr("Split the list in half, sort each half, then merge the two sorted halves."),
-        qsTr("Pick a pivot, move smaller values to its left, then sort each side."),
-        qsTr("Look at the middle of a sorted list and throw away the half that cannot hold the target.")
-    ]
+    readonly property var categories: ({
+        sorting: { name: qsTr("Sorting"), hint: qsTr("Bars") },
+        search: { name: qsTr("Binary search"), hint: qsTr("Array and pointers") },
+        traversal: { name: qsTr("Tree traversal"), hint: qsTr("Tree diagram") }
+    })
+    readonly property var categoryKeys: Object.keys(categories)
+    readonly property var categoryAlgorithms: algorithms.filter(entry => entry.category === selectedCategory)
+    readonly property var idleAlgorithm: ({ idea: "", best: "", average: "", worst: "", space: "" })
+    readonly property var demoDetails: currentAlgorithm ?? idleAlgorithm
+
+    // In the order of Backend::Algorithm. Costs describe the listings shown.
+    readonly property var algorithms: [
+        { name: qsTr("Bubble sort"),
+          idea: qsTr("Swap neighbours that are out of order, from right to left, so the smallest values settle at the front first."),
+          best: "O(n²)", average: "O(n²)", worst: "O(n²)", space: "O(1)" },
+        { name: qsTr("Selection sort"),
+          idea: qsTr("Find the smallest value that is left and put it at the front."),
+          best: "O(n²)", average: "O(n²)", worst: "O(n²)", space: "O(1)" },
+        { name: qsTr("Insertion sort"),
+          idea: qsTr("Take the next value and slide it left into the sorted part."),
+          best: "O(n)", average: "O(n²)", worst: "O(n²)", space: "O(1)" },
+        { name: qsTr("Merge sort"),
+          idea: qsTr("Split the list in half, sort each half, then merge the two sorted halves."),
+          best: "O(n log n)", average: "O(n log n)", worst: "O(n log n)", space: "O(n)" },
+        { name: qsTr("Quick sort"),
+          idea: qsTr("Pick a pivot, move smaller values to its left, then sort each side."),
+          best: "O(n log n)", average: "O(n log n)", worst: "O(n²)", space: "O(log n)" },
+        { name: qsTr("Binary search"),
+          idea: qsTr("Look at the middle of a sorted list and throw away the half that cannot hold the target."),
+          best: "O(1)", average: "O(log n)", worst: "O(log n)", space: "O(1)" },
+        { name: qsTr("Morris traversal"),
+          idea: qsTr("Visit the tree in inorder by borrowing empty right links to return from left subtrees."),
+          best: "O(n)", average: "O(n)", worst: "O(n)", space: "O(1)" }
+    ].map((entry, index) => Object.assign(entry, backend.algorithmInfo(index), { index: index }))
     // In the order of Backend::Language. Names of languages stay as they are.
-    readonly property var languages: ["C#", "Python", "TypeScript", "JavaScript", "Rust"]
-    // Each algorithm's cost as the list grows, for the code as it is shown:
-    // the bubble sort here never stops early, so even its best case is n².
-    readonly property var complexities: [
-        { best: "O(n²)", average: "O(n²)", worst: "O(n²)", space: "O(1)" },
-        { best: "O(n²)", average: "O(n²)", worst: "O(n²)", space: "O(1)" },
-        { best: "O(n)", average: "O(n²)", worst: "O(n²)", space: "O(1)" },
-        { best: "O(n log n)", average: "O(n log n)", worst: "O(n log n)", space: "O(n)" },
-        { best: "O(n log n)", average: "O(n log n)", worst: "O(n²)", space: "O(log n)" },
-        { best: "O(1)", average: "O(log n)", worst: "O(log n)", space: "O(1)" }
-    ]
+    readonly property var languages: ["Python", "C#", "TypeScript", "JavaScript", "Rust"]
+    readonly property string languageName: languages[backend.language]
 
     function fade(color, alpha) {
         return Qt.rgba(color.r, color.g, color.b, alpha)
@@ -163,6 +325,14 @@ ApplicationWindow {
         case 18: return qsTr("Read %1 at index %2.").arg(a).arg(b)
         case 19: return qsTr("Finished running your code.")
         case 20: return qsTr("Execution ended before returning a result.")
+        case 21: return qsTr("Start looking for %1’s predecessor at its left child, %2.").arg(a).arg(b)
+        case 22: return qsTr("Follow a right child to %2 while looking for %1’s predecessor.").arg(a).arg(b)
+        case 23: return qsTr("Make a thread from %2 back to %1, then go left.").arg(a).arg(b)
+        case 24: return qsTr("The thread from %2 to %1 leads back here. Remove it.").arg(a).arg(b)
+        case 25: return qsTr("%1 has no left child. Visit it, then follow its right link.").arg(a)
+        case 26: return qsTr("%1’s left subtree is done. Visit %1, then follow its right link.").arg(a)
+        case 27: return qsTr("Follow the thread from %1 back to %2.").arg(a).arg(b)
+        case 28: return qsTr("Inorder traversal complete. The original tree is restored.")
         }
         return ""
     }
@@ -175,35 +345,130 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "F1"; onActivated: win.toggleHelp() }
-    Shortcut { enabled: win.playbackKeys || help.opened; sequence: "?"; onActivated: win.toggleHelp() }
-    Shortcut { enabled: !help.visible && !playground.busy; sequence: "F2"; onActivated: win.setPracticeMode(!win.practiceMode) }
+    Shortcut { enabled: win.navigationKeys || help.opened; sequence: "?"; onActivated: win.toggleHelp() }
+    Shortcut {
+        enabled: win.inDemo && !help.visible && !playground.busy && backend.practiceAvailable
+        sequence: "F2"
+        onActivated: win.setPracticeMode(!win.practiceMode)
+    }
     Shortcut { enabled: win.practiceMode && !help.visible; sequence: "F3"; onActivated: win.toggleExample() }
     Shortcut { enabled: win.practiceMode && !help.visible; sequence: "F6"; onActivated: win.cycleFocus(1) }
     Shortcut { enabled: win.practiceMode && !help.visible; sequence: "Shift+F6"; onActivated: win.cycleFocus(-1) }
-    Shortcut { enabled: win.practiceMode && !help.visible; sequence: "Escape"; onActivated: bars.forceActiveFocus() }
+    Shortcut {
+        enabled: win.practiceMode && !help.visible
+        sequence: "Ctrl+W"
+        autoRepeat: false
+        onActivated: {
+            if (win.keyPrefix === "Ctrl+W")
+                win.cycleVimFocus(1)
+            else
+                win.startKeyPrefix("Ctrl+W")
+        }
+    }
+    Shortcut {
+        enabled: win.playbackKeys && win.keyPrefix === "Ctrl+W"
+        sequence: "W"
+        autoRepeat: false
+        onActivated: win.cycleVimFocus(1)
+    }
+    Shortcut {
+        enabled: win.playbackKeys && win.keyPrefix === "Ctrl+W"
+        sequence: "P"
+        autoRepeat: false
+        onActivated: win.cycleVimFocus(-1)
+    }
+    Shortcut {
+        enabled: win.practiceMode && win.playbackKeys
+        sequences: ["I", "A"]
+        onActivated: {
+            win.showingExample = false
+            practiceEditor.forceActiveFocus()
+        }
+    }
+    Shortcut {
+        enabled: !help.visible && !win.onHome
+        sequence: "Escape"
+        autoRepeat: false
+        onActivated: win.goUp()
+    }
     Shortcut {
         enabled: win.practiceMode && !help.visible
         sequences: ["Ctrl+Return", "Ctrl+Enter"]
         onActivated: win.runPractice()
     }
-    Shortcut { enabled: win.playbackKeys; sequence: "Q"; onActivated: Qt.quit() }
+    Shortcut { enabled: win.navigationKeys; sequence: "Q"; onActivated: Qt.quit() }
+    Shortcut {
+        enabled: win.navigationKeys
+        sequence: "Shift+Z"
+        autoRepeat: false
+        onActivated: {
+            if (win.keyPrefix === "Z") {
+                win.clearKeyPrefix()
+                Qt.quit()
+            } else {
+                win.startKeyPrefix("Z")
+            }
+        }
+    }
     Shortcut { enabled: win.playbackKeys; sequence: "Space"; onActivated: win.player.toggle() }
-    Shortcut { enabled: win.playbackKeys; sequences: ["Right", "L"]; onActivated: win.player.next() }
-    Shortcut { enabled: win.playbackKeys; sequences: ["Left", "H"]; onActivated: win.player.previous() }
-    Shortcut { enabled: win.playbackKeys; sequence: "Home"; onActivated: win.player.seek(0) }
-    Shortcut { enabled: win.playbackKeys; sequence: "End"; onActivated: win.player.seek(win.player.stepCount - 1) }
-    Shortcut { enabled: win.playbackKeys && !playground.busy; sequence: "R"; onActivated: win.shuffleInput() }
+    Shortcut { enabled: win.navigationKeys; sequence: "L"; autoRepeat: win.inDemo; onActivated: win.vimHorizontal(1) }
+    Shortcut { enabled: win.navigationKeys; sequence: "H"; onActivated: win.vimHorizontal(-1) }
+    Shortcut { enabled: win.navigationKeys; sequence: "Right"; onActivated: win.moveHorizontally(1) }
+    Shortcut { enabled: win.navigationKeys; sequence: "Left"; onActivated: win.moveHorizontally(-1) }
+    Shortcut { enabled: win.navigationKeys; sequence: "J"; onActivated: win.vimVertical(1) }
+    Shortcut { enabled: win.navigationKeys; sequence: "K"; onActivated: win.vimVertical(-1) }
+    Shortcut { enabled: win.navigationKeys && !win.inDemo; sequence: "Down"; onActivated: win.moveBrowseFocus(1) }
+    Shortcut { enabled: win.navigationKeys && !win.inDemo; sequence: "Up"; onActivated: win.moveBrowseFocus(-1) }
+    Shortcut {
+        enabled: win.navigationKeys
+        sequence: "G"
+        autoRepeat: false
+        onActivated: {
+            if (win.keyPrefix === "g") {
+                win.clearKeyPrefix()
+                win.jumpToBoundary(false)
+            } else {
+                win.startKeyPrefix("g")
+            }
+        }
+    }
+    Shortcut { enabled: win.navigationKeys; sequence: "Shift+G"; onActivated: win.jumpToBoundary(true) }
+    Shortcut { enabled: win.playbackKeys; sequences: ["0", "Home"]; onActivated: win.player.seek(0) }
+    Shortcut {
+        enabled: win.playbackKeys
+        sequences: ["$", "Shift+$", "End"]
+        onActivated: win.player.seek(win.player.stepCount - 1)
+    }
+    Shortcut {
+        enabled: win.playbackKeys
+        sequence: "Ctrl+D"
+        onActivated: win.player.seek(win.player.step + 5)
+    }
+    Shortcut {
+        enabled: win.playbackKeys
+        sequence: "Ctrl+U"
+        onActivated: win.player.seek(win.player.step - 5)
+    }
+    Shortcut {
+        enabled: win.playbackKeys && !playground.busy
+        sequence: "R"
+        onActivated: win.shuffleInput()
+    }
     Shortcut { enabled: win.playbackKeys; sequences: ["+", "="]; onActivated: win.player.faster() }
     Shortcut { enabled: win.playbackKeys; sequence: "-"; onActivated: win.player.slower() }
     Shortcut { enabled: win.playbackKeys && !playground.busy; sequence: "T"; onActivated: backend.cycleLanguage(1) }
     Shortcut { enabled: win.playbackKeys && !playground.busy; sequence: "Shift+T"; onActivated: backend.cycleLanguage(-1) }
 
-    Shortcut { enabled: win.playbackKeys && !playground.busy; sequence: "1"; onActivated: backend.algorithm = 0 }
-    Shortcut { enabled: win.playbackKeys && !playground.busy; sequence: "2"; onActivated: backend.algorithm = 1 }
-    Shortcut { enabled: win.playbackKeys && !playground.busy; sequence: "3"; onActivated: backend.algorithm = 2 }
-    Shortcut { enabled: win.playbackKeys && !playground.busy; sequence: "4"; onActivated: backend.algorithm = 3 }
-    Shortcut { enabled: win.playbackKeys && !playground.busy; sequence: "5"; onActivated: backend.algorithm = 4 }
-    Shortcut { enabled: win.playbackKeys && !playground.busy; sequence: "6"; onActivated: backend.algorithm = 5 }
+    Instantiator {
+        model: 9
+        delegate: Shortcut {
+            required property int index
+            enabled: win.navigationKeys && index < (win.onHome ? win.categoryKeys.length : win.categoryAlgorithms.length)
+            sequence: String(index + 1)
+            autoRepeat: false
+            onActivated: win.chooseNumber(index)
+        }
+    }
 
     // A button drawn from the theme alone, so its caption reads on any accent.
     component Pill: Rectangle {
@@ -246,8 +511,56 @@ ApplicationWindow {
         }
     }
 
+    component BrowseEntry: Button {
+        id: entry
+        property string detail
+        property string names
+        property bool card: false
+
+        Layout.fillWidth: true
+        implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
+        leftPadding: 20
+        rightPadding: 20
+        topPadding: card ? 14 : 9
+        bottomPadding: topPadding
+        Accessible.description: [detail, names].filter(Boolean).join(". ")
+        Keys.onSpacePressed: event => { event.accepted = true }
+        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) clicked() }
+        Keys.onEnterPressed: event => { if (!event.isAutoRepeat) clicked() }
+
+        background: Rectangle {
+            radius: theme.radius
+            color: win.fade(theme.foreground, entry.hovered ? 0.09 : 0.04)
+            border.width: entry.activeFocus ? 2 : 1
+            border.color: entry.activeFocus ? theme.accent : theme.colors.selection
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 2
+
+            Label {
+                Layout.fillWidth: true
+                text: entry.text
+                font.pixelSize: entry.card ? 22 : 17
+                font.bold: true
+            }
+            Label {
+                Layout.fillWidth: true
+                text: entry.detail
+                color: entry.card ? theme.accent : theme.foreground
+                wrapMode: Text.WordWrap
+            }
+            Label {
+                visible: entry.card
+                Layout.fillWidth: true
+                text: entry.names
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
+
     component CodeScroll: ScrollView {
-        contentWidth: availableWidth
+        // Let the scroll view derive its content size from the unwrapped CodeArea.
         clip: true
         background: Rectangle {
             color: win.fade(theme.foreground, 0.05)
@@ -256,14 +569,87 @@ ApplicationWindow {
         }
     }
 
+    component CodeArea: TextArea {
+        background: null
+        textFormat: TextEdit.PlainText
+        wrapMode: TextEdit.NoWrap
+        font.family: "monospace"
+        font.pixelSize: 14
+        font.features: { "liga": 0, "calt": 0 }
+        selectByMouse: true
+        Keys.onPressed: event => win.cancelUnmatchedPrefix(event)
+    }
+
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
     Item {
         anchors.fill: parent
+        Keys.onShortcutOverride: event => win.cancelUnmatchedPrefix(event)
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
 
         ColumnLayout {
+            visible: !win.inDemo
+            anchors.fill: parent
+            anchors.margins: 20
+            spacing: 10
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Pill {
+                    objectName: "categoryBack"
+                    visible: !win.onHome
+                    text: qsTr("Categories")
+                    onClicked: win.goUp()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: win.onHome ? qsTr("Categories") : win.categories[win.selectedCategory].name
+                    font.pixelSize: 26
+                    font.bold: true
+                }
+                Pill {
+                    text: "?"
+                    onClicked: help.open()
+                }
+            }
+
+            Repeater {
+                id: categoryButtons
+                model: win.categoryKeys
+                delegate: BrowseEntry {
+                    required property string modelData
+                    readonly property var category: win.categories[modelData]
+                    readonly property var entries: win.algorithms.filter(entry => entry.category === modelData)
+                    objectName: "category-" + modelData
+                    visible: win.onHome
+                    card: true
+                    text: category.name
+                    detail: category.hint + "  ·  " + qsTr("%n algorithms", "", entries.length)
+                    names: entries.map(entry => entry.name).join("  ·  ")
+                    onClicked: win.openCategory(modelData)
+                }
+            }
+
+            Repeater {
+                id: algorithmButtons
+                model: win.categoryAlgorithms.length
+                delegate: BrowseEntry {
+                    required property int index
+                    readonly property var algorithm: win.categoryAlgorithms[index]
+                    objectName: "tab" + algorithm?.index
+                    text: algorithm?.name ?? ""
+                    detail: algorithm?.description ?? ""
+                    onClicked: win.chooseAlgorithm(algorithm)
+                }
+            }
+
+            Item { Layout.fillHeight: true }
+        }
+
+        ColumnLayout {
+            visible: win.inDemo
             anchors.fill: parent
             anchors.margins: 20
             spacing: 14
@@ -271,6 +657,20 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
+
+                Pill {
+                    objectName: "demoBack"
+                    text: qsTr("Back to category")
+                    onClicked: win.openCategory(win.selectedCategory)
+                }
+
+                Label {
+                    objectName: "breadcrumb"
+                    Layout.fillWidth: true
+                    text: win.inDemo ? win.categories[win.selectedCategory].name + " › " + win.currentAlgorithm.name : ""
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
 
                 Pill {
                     objectName: "exampleTab"
@@ -284,39 +684,18 @@ ApplicationWindow {
                     objectName: "practiceTab"
                     text: qsTr("Write code")
                     active: win.practiceMode
-                    enabled: !playground.busy
+                    enabled: !playground.busy && backend.practiceAvailable
+                    opacity: enabled ? 1 : 0.45
                     onClicked: win.setPracticeMode(true)
                 }
 
-                Item { Layout.fillWidth: true }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-
-                Repeater {
-                    model: win.names
-                    delegate: Pill {
-                        required property int index
-                        required property string modelData
-                        enabled: !playground.busy
-                        objectName: "tab" + index
-                        Layout.fillWidth: true
-                        // The search is not one of the sorts, so it stands apart.
-                        Layout.leftMargin: index === 5 ? 20 : 0
-                        text: (index + 1) + "  " + modelData
-                        active: backend.algorithm === index
-                        onClicked: backend.algorithm = index
-                    }
-                }
             }
 
             Label {
                 objectName: "idea"
                 Layout.fillWidth: true
                 visible: !win.practiceMode
-                text: win.ideas[backend.algorithm]
+                text: win.demoDetails.idea
                 wrapMode: Text.WordWrap
                 opacity: 0.8
             }
@@ -328,10 +707,10 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        { name: qsTr("Best time"), value: win.complexities[backend.algorithm].best },
-                        { name: qsTr("Average time"), value: win.complexities[backend.algorithm].average },
-                        { name: qsTr("Worst time"), value: win.complexities[backend.algorithm].worst },
-                        { name: qsTr("Extra space"), value: win.complexities[backend.algorithm].space }
+                        { name: qsTr("Best time"), value: win.demoDetails.best },
+                        { name: qsTr("Average time"), value: win.demoDetails.average },
+                        { name: qsTr("Worst time"), value: win.demoDetails.worst },
+                        { name: qsTr("Extra space"), value: win.demoDetails.space }
                     ]
                     delegate: Row {
                         required property int index
@@ -368,23 +747,25 @@ ApplicationWindow {
                         spacing: 4
 
                         Label {
-                            text: backend.algorithm === 5 ? qsTr("Input (sorted before search)") : qsTr("Input")
+                            text: win.searchDemo ? qsTr("Input (sorted before search)") : qsTr("Input")
                         }
                         TextField {
                             id: practiceInput
+                            Keys.onPressed: event => win.cancelUnmatchedPrefix(event)
                             objectName: "practiceInput"
                             Layout.fillWidth: true
                             text: playground.input
                             readOnly: playground.busy
                             maximumLength: 1024
                             selectByMouse: true
-                            Accessible.name: backend.algorithm === 5 ? qsTr("Input (sorted before search)") : qsTr("Input")
+                            Accessible.name: win.searchDemo ? qsTr("Input (sorted before search)") : qsTr("Input")
                         }
                         RowLayout {
-                            visible: backend.algorithm === 5
+                            visible: win.searchDemo
                             Label { text: qsTr("Search target") }
                             TextField {
                                 id: practiceTarget
+                                Keys.onPressed: event => win.cancelUnmatchedPrefix(event)
                                 objectName: "practiceTarget"
                                 Layout.preferredWidth: 130
                                 text: playground.target
@@ -421,7 +802,7 @@ ApplicationWindow {
                         }
 
                         Repeater {
-                            model: win.player.size
+                            model: !win.inDemo || win.treeDemo ? 0 : win.player.size
                             delegate: Item {
                                 id: column
                                 required property int index
@@ -461,7 +842,7 @@ ApplicationWindow {
                         // The height the search is looking for.
                         Rectangle {
                             objectName: "targetLine"
-                            visible: backend.algorithm === 5
+                            visible: win.searchDemo
                             x: 0
                             y: Math.min(bars.floor, Math.max(28, bars.zeroLine - win.player.target * bars.pixelsPerUnit))
                             width: parent.width
@@ -476,10 +857,17 @@ ApplicationWindow {
                                 font.bold: true
                             }
                         }
+
+                        Loader {
+                            anchors.fill: parent
+                            active: win.treeDemo
+                            sourceComponent: TraversalTree { player: win.player }
+                        }
                     }
 
                     Flow {
                         Layout.fillWidth: true
+                        visible: !win.treeDemo
                         spacing: 18
 
                         Repeater {
@@ -557,9 +945,10 @@ ApplicationWindow {
                     }
 
                     Label {
-                        visible: win.practiceMode && (backend.language === 0 || backend.language === 4)
+                        objectName: "practiceArrayHint"
+                        visible: win.practiceMode && (win.languageName === "C#" || win.languageName === "Rust")
                         Layout.fillWidth: true
-                        text: backend.language === 4
+                        text: win.languageName === "Rust"
                             ? qsTr("TracedArray supports indexing and swap. Use a.slice(range) for a tracked mutable slice.")
                             : qsTr("TracedArray supports Length, indexing and slices. Use CopyFrom to copy results back.")
                         wrapMode: Text.WordWrap
@@ -571,18 +960,34 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
-                        TextArea {
+                        CodeArea {
                             id: practiceEditor
                             objectName: "practiceEditor"
                             text: playground.source
-                            background: null
                             readOnly: playground.busy
-                            wrapMode: TextEdit.WrapAnywhere
-                            font.family: "monospace"
-                            font.pixelSize: 14
-                            font.features: { "liga": 0, "calt": 0 }
-                            selectByMouse: true
-                            Accessible.name: qsTr("Your code in %1").arg(win.languages[backend.language])
+                            Accessible.name: qsTr("Your code in %1").arg(win.languageName)
+                            Keys.onPressed: event => {
+                                if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                                    return
+                                let key = event.key
+                                if (key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))
+                                    key = Qt.Key_Backtab
+                                const tab = key === Qt.Key_Tab || key === Qt.Key_Backtab
+                                if (readOnly || inputMethodComposing) {
+                                    event.accepted = tab
+                                    return
+                                }
+                                if (!tab && key !== Qt.Key_Return && key !== Qt.Key_Enter && key !== Qt.Key_Backspace
+                                        && !(event.text.length === 1 && "()[]{}".includes(event.text)))
+                                    return
+                                const anchor = cursorPosition === selectionStart ? selectionEnd : selectionStart
+                                const edit = codeEdit.apply(textDocument, text, anchor, cursorPosition,
+                                    key, event.text, backend.language)
+                                if (edit.cursor === undefined)
+                                    return
+                                select(edit.anchor, edit.cursor)
+                                event.accepted = true
+                            }
                             onTextChanged: {
                                 if (text !== playground.source)
                                     playground.source = text
@@ -595,16 +1000,11 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
-                        TextArea {
+                        CodeArea {
                             id: exampleEditor
                             objectName: "practiceExample"
                             text: playground.example
-                            background: null
                             readOnly: true
-                            wrapMode: TextEdit.WrapAnywhere
-                            font.family: "monospace"
-                            font.pixelSize: 14
-                            selectByMouse: true
                         }
                     }
 
@@ -643,6 +1043,7 @@ ApplicationWindow {
 
                         TextArea {
                             id: diagnostics
+                            Keys.onPressed: event => win.cancelUnmatchedPrefix(event)
                             text: playground.diagnostics
                             textFormat: TextEdit.PlainText
                             wrapMode: TextEdit.WrapAnywhere
@@ -778,14 +1179,14 @@ ApplicationWindow {
 
                 Label {
                     objectName: "comparisons"
-                    visible: !win.practiceMode || backend.algorithm === 5
+                    visible: !win.treeDemo && (!win.practiceMode || win.searchDemo)
                     text: win.practiceMode ? qsTr("Reads: %1").arg(win.player.comparisons)
                                            : qsTr("Comparisons: %1").arg(win.player.comparisons)
                     opacity: 0.8
                 }
                 Label {
                     objectName: "writes"
-                    visible: !win.practiceMode || backend.algorithm !== 5
+                    visible: !win.treeDemo && (!win.practiceMode || !win.searchDemo)
                     text: qsTr("Writes: %1").arg(win.player.writes)
                     opacity: 0.8
                 }
@@ -829,49 +1230,79 @@ ApplicationWindow {
         modal: true
         focus: true
         padding: 24
+        width: Math.min(win.width - 40, 720)
+        height: Math.min(win.height - 40, helpRows.implicitHeight + topPadding + bottomPadding)
         background: Rectangle {
             color: theme.background
             border.color: theme.colors.selection
             radius: theme.radius
         }
 
-        ColumnLayout {
-            spacing: 8
-            // A popup is not an Item and doesn't inherit the window's
-            // mirroring, so its content opts in.
-            LayoutMirroring.enabled: win.rightToLeft
-            LayoutMirroring.childrenInherit: true
+        ScrollView {
+            anchors.fill: parent
+            contentWidth: availableWidth
+            clip: true
 
-            Repeater {
-                model: [
-                    { keys: "Space", action: qsTr("Play or pause") },
-                    { keys: "→  L", action: qsTr("One step forward") },
-                    { keys: "←  H", action: qsTr("One step back") },
-                    { keys: "Home  End", action: qsTr("Jump to the start or the end") },
-                    { keys: "1 – 6", action: qsTr("Choose an algorithm") },
-                    { keys: "T  Shift+T", action: qsTr("Next or previous programming language") },
-                    { keys: "R", action: qsTr("Shuffle new numbers") },
-                    { keys: "+  -", action: qsTr("Faster or slower") },
-                    { keys: "F1  ?", action: qsTr("Show or hide the shortcuts") },
-                    { keys: "F2", action: qsTr("Switch between View examples and Write code") },
-                    { keys: "Q", action: qsTr("Quit") }
-                ].concat(win.practiceMode ? [
-                    { keys: "F6  Shift+F6", action: qsTr("Cycle through playback, code and input") },
-                    { keys: "Esc", action: qsTr("Focus playback") },
-                    { keys: "Ctrl+Enter", action: qsTr("Run again or stop the current run") },
-                    { keys: "F3", action: qsTr("Show example or return to your code") }
-                ] : [])
-                delegate: RowLayout {
-                    required property var modelData
-                    spacing: 24
+            ColumnLayout {
+                id: helpRows
+                width: parent.width
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
 
-                    Label {
-                        Layout.preferredWidth: 96
-                        text: modelData.keys
-                        color: theme.accent
-                        font.bold: true
+                Repeater {
+                    model: (win.inDemo ? [
+                        { keys: "l  /  →", action: qsTr("One step forward") },
+                        { keys: "h  /  ←", action: qsTr("One step back") },
+                        { keys: "gg  /  0  /  Home", action: qsTr("First step") },
+                        { keys: "G  /  $  /  End", action: qsTr("Last step") },
+                        { keys: "Ctrl+D  /  Ctrl+U", action: qsTr("Jump five steps forward or back") },
+                        { keys: "Space", action: qsTr("Play or pause") },
+                        { keys: "+  =  /  -", action: qsTr("Faster or slower") },
+                        { keys: "j  /  k", action: qsTr("Next or previous algorithm in this category") },
+                        { keys: "Esc", action: win.practiceMode
+                            ? qsTr("Leave the text field or return to the category page")
+                            : qsTr("Return to the category page") },
+                        { keys: "t  /  T", action: qsTr("Next or previous programming language") },
+                        { keys: "r", action: win.treeDemo ? qsTr("Shuffle") : qsTr("Shuffle new numbers") }
+                    ] : [
+                        { keys: "j  /  k  /  ←  →  ↑  ↓", action: qsTr("Move focus") },
+                        { keys: "gg  /  G", action: qsTr("Focus the first or last item") },
+                        { keys: "l  /  Enter", action: win.onHome ? qsTr("Open the focused category") : qsTr("Open the focused algorithm") }
+                    ]).concat(!win.inDemo && !win.onHome ? [
+                        { keys: "h  /  Esc", action: qsTr("Return to categories") }
+                    ] : []).concat([
+                        { keys: "1–9", action: win.onHome ? qsTr("Open a category by position") : qsTr("Choose an algorithm by position in this category") }
+                    ]).concat(win.inDemo && !win.treeDemo ? [
+                        { keys: "F2", action: qsTr("Switch between View examples and Write code") }
+                    ] : []).concat(win.practiceMode ? [
+                        { keys: "Ctrl+W w  /  Ctrl+W l  /  F6", action: qsTr("Focus the next practice area") },
+                        { keys: "Ctrl+W h  /  Ctrl+W p  /  Shift+F6", action: qsTr("Focus the previous practice area") },
+                        { keys: "Ctrl+W Ctrl+W", action: qsTr("Focus the next practice area, including while typing") },
+                        { keys: "i  /  a", action: qsTr("Focus your code editor") },
+                        { keys: "Ctrl+Enter", action: qsTr("Run again or stop the current run") },
+                        { keys: "F3", action: qsTr("Show example or return to your code") }
+                    ] : []).concat([
+                        { keys: "?  /  F1", action: qsTr("Show or hide the shortcuts") },
+                        { keys: "ZZ  /  q", action: qsTr("Quit") }
+                    ])
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 24
+
+                        Label {
+                            Layout.preferredWidth: 244
+                            text: modelData.keys
+                            color: theme.accent
+                            font.bold: true
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: modelData.action
+                        }
                     }
-                    Label { text: modelData.action }
                 }
             }
         }

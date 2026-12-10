@@ -97,7 +97,7 @@ QString Playground::methodName() const {
 }
 
 void Playground::select(int algorithm, int language) {
-    if (busy() || algorithm < 0 || algorithm >= Backend::AlgorithmCount
+    if (busy() || !Backend::supportsPractice(algorithm)
         || language < 0 || language >= Backend::LanguageCount
         || (algorithm == m_algorithm && language == m_language))
         return;

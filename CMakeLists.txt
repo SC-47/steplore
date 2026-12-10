@@ -11,11 +11,14 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
 
-# Everything but main.cpp, shared by the app and the tests, so each source
-# compiles once and a new file in src/ needs no line here.
-file(GLOB steplore_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
-list(REMOVE_ITEM steplore_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
-add_library(steplore_core STATIC ${steplore_sources})
+# Shared by the app and the tests, so each source compiles once.
+add_library(steplore_core STATIC
+  src/backend.cpp src/backend.h
+  src/codeedit.cpp src/codeedit.h
+  src/listings.cpp
+  src/playground.cpp src/playground.h
+  src/theme.cpp src/theme.h
+  src/translator.cpp src/translator.h)
 target_include_directories(steplore_core PUBLIC src)
 target_link_libraries(steplore_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)

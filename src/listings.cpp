@@ -469,6 +469,118 @@ Listing binarySearch(int language) {
     return {};
 }
 
+Listing morris(int language) {
+    // Visit through a callback so storing the inorder output is optional.
+    const Listing ts{{"function morris(root: TreeNode | null, visit: (value: number) => void): void {",
+                      "  let current = root;",
+                      "  while (current !== null) {",
+                      "    if (current.left === null) {",
+                      "      visit(current.value);",
+                      "    } else {",
+                      "      let predecessor = current.left;",
+                      "      while (predecessor.right !== null && predecessor.right !== current) {",
+                      "        predecessor = predecessor.right;",
+                      "      }",
+                      "      if (predecessor.right === null) {",
+                      "        predecessor.right = current;",
+                      "        current = current.left;",
+                      "        continue;",
+                      "      }",
+                      "      predecessor.right = null;",
+                      "      visit(current.value);",
+                      "    }",
+                      "    current = current.right;",
+                      "  }",
+                      "}"},
+                     {{0, 0}, {1, 4}, {2, 6}, {3, 8}, {4, 11}, {5, 15}, {6, 16}, {7, 18}}};
+    switch (language) {
+    case Backend::CSharp:
+        return {{"static void Morris(Node? root, Action<int> visit)",
+                 "{",
+                 "    var current = root;",
+                 "    while (current is not null)",
+                 "    {",
+                 "        if (current.Left is null)",
+                 "        {",
+                 "            visit(current.Value);",
+                 "        }",
+                 "        else",
+                 "        {",
+                 "            var predecessor = current.Left;",
+                 "            while (predecessor.Right is not null && predecessor.Right != current)",
+                 "            {",
+                 "                predecessor = predecessor.Right;",
+                 "            }",
+                 "            if (predecessor.Right is null)",
+                 "            {",
+                 "                predecessor.Right = current;",
+                 "                current = current.Left;",
+                 "                continue;",
+                 "            }",
+                 "            predecessor.Right = null;",
+                 "            visit(current.Value);",
+                 "        }",
+                 "        current = current.Right;",
+                 "    }",
+                 "}"},
+                {{0, 0}, {1, 7}, {2, 11}, {3, 14}, {4, 18}, {5, 22}, {6, 23}, {7, 25}}};
+    case Backend::Python:
+        return {{"def morris(root, visit):",
+                 "    current = root",
+                 "    while current is not None:",
+                 "        if current.left is None:",
+                 "            visit(current.value)",
+                 "        else:",
+                 "            predecessor = current.left",
+                 "            while predecessor.right is not None and predecessor.right is not current:",
+                 "                predecessor = predecessor.right",
+                 "            if predecessor.right is None:",
+                 "                predecessor.right = current",
+                 "                current = current.left",
+                 "                continue",
+                 "            predecessor.right = None",
+                 "            visit(current.value)",
+                 "        current = current.right"},
+                {{0, 0}, {1, 4}, {2, 6}, {3, 8}, {4, 10}, {5, 13}, {6, 14}, {7, 15}}};
+    case Backend::Rust:
+        return {{"struct Node {",
+                 "    value: i32,",
+                 "    left: Option<usize>,",
+                 "    right: Option<usize>,",
+                 "}",
+                 "",
+                 "fn morris(nodes: &mut [Node], root: Option<usize>, mut visit: impl FnMut(i32)) {",
+                 "    let mut current = root;",
+                 "    while let Some(index) = current {",
+                 "        if let Some(mut predecessor) = nodes[index].left {",
+                 "            while let Some(right) = nodes[predecessor].right {",
+                 "                if right == index {",
+                 "                    break;",
+                 "                }",
+                 "                predecessor = right;",
+                 "            }",
+                 "            if nodes[predecessor].right.is_none() {",
+                 "                nodes[predecessor].right = current;",
+                 "                current = nodes[index].left;",
+                 "                continue;",
+                 "            }",
+                 "            nodes[predecessor].right = None;",
+                 "            visit(nodes[index].value);",
+                 "        } else {",
+                 "            visit(nodes[index].value);",
+                 "        }",
+                 "        current = nodes[index].right;",
+                 "    }",
+                 "}"},
+                {{0, 6}, {1, 24}, {2, 9}, {3, 14}, {4, 17}, {5, 21}, {6, 22}, {7, 26}}};
+    case Backend::TypeScript:
+        return ts;
+    case Backend::JavaScript:
+        return untyped(ts, "function morris(root, visit) {");
+    }
+    return {};
+}
+
 } // namespace
 
 Listing Backend::listing(int algorithm, int language) {
@@ -479,6 +591,7 @@ Listing Backend::listing(int algorithm, int language) {
     case Merge: return merge(language);
     case Quick: return quick(language);
     case BinarySearch: return binarySearch(language);
+    case Morris: return morris(language);
     }
     return {};
 }

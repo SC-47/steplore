@@ -3,7 +3,7 @@
 #include <QSettings>
 
 #include <algorithm>
-#include <functional>
+#include <array>
 #include <numeric>
 
 namespace {
@@ -14,7 +14,17 @@ const int kSpeedCount = sizeof(kSpeeds) / sizeof(kSpeeds[0]);
 
 // How the settings file names each language, in the order of
 // Backend::Language, so reordering the languages keeps what was picked.
-const QStringList kLanguageKeys{"csharp", "python", "typescript", "javascript", "rust"};
+const QStringList kLanguageKeys{"python", "csharp", "typescript", "javascript", "rust"};
+
+using TreeShape = Backend::TreeShape;
+const std::array<QList<int>, int(TreeShape::Irregular)> kMorrisInsertionOrders{{
+    {4, 2, 6, 1, 3, 5, 7},       // Perfectly balanced, and the initial sample.
+    {9, 8, 7, 6, 5, 4, 3, 2, 1}, // Left chain.
+    {1, 2, 3, 4, 5, 6, 7, 8, 9}, // Right chain.
+    {6, 1, 5, 2, 4, 3},          // Zigzag.
+    {7, 5, 8, 3, 6, 2, 4, 1},    // Deep left subtree.
+    {2, 1, 4, 3, 5, 7, 6}       // Deep right subtree.
+}};
 
 // Records an algorithm's run. The algorithm works on `a` and calls step() at
 // every moment worth showing; `state` is how each position looks between
@@ -213,9 +223,107 @@ void binarySearch(Recorder &r, int target) {
     r.step(10, Backend::NotFound, target);
 }
 
+TraceStep treeFromInsertionOrder(const QList<int> &values) {
+    TraceStep tree;
+    tree.values = values;
+    tree.treeLeft.fill(-1, values.size());
+    tree.treeRight.fill(-1, values.size());
+    for (int node = 1; node < values.size(); ++node) {
+        int parent = 0;
+        while (true) {
+            int &child = values.at(node) < values.at(parent) ? tree.treeLeft[parent] : tree.treeRight[parent];
+            if (child == -1) {
+                child = node;
+                break;
+            }
+            parent = child;
+        }
+    }
+    return tree;
+}
+
+TraceStep makeMorrisTree(TreeShape shape, QRandomGenerator &random) {
+    if (shape != TreeShape::Irregular)
+        return treeFromInsertionOrder(kMorrisInsertionOrders.at(int(shape)));
+
+    QList<int> values(random.bounded(5, 10));
+    std::iota(values.begin(), values.end(), 1);
+    while (true) {
+        std::shuffle(values.begin(), values.end(), random);
+        auto tree = treeFromInsertionOrder(values);
+        bool hasFork = false;
+        bool hasSingleChild = false;
+        for (int node = 0; node < values.size(); ++node) {
+            const bool hasLeft = tree.treeLeft.at(node) >= 0;
+            const bool hasRight = tree.treeRight.at(node) >= 0;
+            hasFork |= hasLeft && hasRight;
+            hasSingleChild |= hasLeft != hasRight;
+        }
+        if (hasFork && hasSingleChild)
+            return tree;
+    }
+}
+
+bool sameTreeShape(const TraceStep &first, const TraceStep &second, int a = 0, int b = 0) {
+    if (a == -1 || b == -1)
+        return a == b;
+    return sameTreeShape(first, second, first.treeLeft.at(a), second.treeLeft.at(b))
+        && sameTreeShape(first, second, first.treeRight.at(a), second.treeRight.at(b));
+}
+
+QList<TraceStep> morrisTraversal(TraceStep frame) {
+    QList<TraceStep> steps;
+    const auto record = [&](int line, Backend::Note note, int current = -1, int predecessor = -1) {
+        frame.line = line;
+        frame.note = note;
+        frame.treeCurrent = current;
+        frame.treePredecessor = predecessor;
+        frame.noteA = current < 0 ? 0 : frame.values.at(current);
+        frame.noteB = predecessor < 0 ? 0 : frame.values.at(predecessor);
+        steps << frame;
+    };
+
+    int current = 0;
+    record(0, Backend::Start, current);
+    while (current != -1) {
+        const int left = frame.treeLeft.at(current);
+        if (left == -1) {
+            frame.output << frame.values.at(current);
+            record(1, Backend::VisitWithoutLeft, current);
+        } else {
+            int predecessor = left;
+            record(2, Backend::FindPredecessor, current, predecessor);
+            while (frame.treeRight.at(predecessor) != -1 && frame.treeRight.at(predecessor) != current) {
+                predecessor = frame.treeRight.at(predecessor);
+                record(3, Backend::CheckPredecessor, current, predecessor);
+            }
+            if (frame.treeRight.at(predecessor) == -1) {
+                frame.treeRight[predecessor] = current;
+                record(4, Backend::CreateThread, current, predecessor);
+                current = left;
+                continue;
+            }
+            frame.treeRight[predecessor] = -1;
+            record(5, Backend::RemoveThread, current, predecessor);
+            frame.output << frame.values.at(current);
+            record(6, Backend::VisitAfterLeft, current);
+        }
+        const int right = frame.treeRight.at(current);
+        if (right != -1 && steps.first().treeRight.at(current) == -1) {
+            record(7, Backend::FollowThread, current);
+            steps.last().noteB = frame.values.at(right);
+        }
+        current = right;
+    }
+    record(-1, Backend::TraversalDone);
+    return steps;
+}
+
 } // namespace
 
-Backend::Backend(QObject *parent, const QString &settingsFile) : QObject(parent), m_settingsFile(settingsFile) {
+Backend::Backend(QObject *parent, const QString &settingsFile, int initialAlgorithm)
+    : QObject(parent), m_settingsFile(settingsFile), m_algorithm(initialAlgorithm),
+      m_morrisTree(treeFromInsertionOrder(kMorrisInsertionOrders.front())) {
     if (!m_settingsFile.isEmpty()) {
         const int language
             = kLanguageKeys.indexOf(QSettings(m_settingsFile, QSettings::IniFormat).value("language").toString());
@@ -232,7 +340,45 @@ Backend::Backend(QObject *parent, const QString &settingsFile) : QObject(parent)
     shuffle();
 }
 
+QVariantMap Backend::algorithmInfo(int algorithm) const {
+    QString category = "sorting";
+    QString visualization = "bars";
+    QString description;
+    switch (algorithm) {
+    case Bubble:
+        description = tr("Swap out-of-order neighbors in O(n²) time.");
+        break;
+    case Selection:
+        description = tr("Move the smallest remaining value into place in O(n²) time.");
+        break;
+    case Insertion:
+        description = tr("Insert each value into the sorted prefix in O(n²) worst-case time.");
+        break;
+    case Merge:
+        description = tr("Split and merge sorted halves in O(n log n) time.");
+        break;
+    case Quick:
+        description = tr("Sort by partitioning around a pivot in O(n log n) average time.");
+        break;
+    case BinarySearch:
+        category = "search";
+        visualization = "search";
+        description = tr("Halve the search range in a sorted array in O(log n) time.");
+        break;
+    case Morris:
+        category = "traversal";
+        visualization = "tree";
+        description = tr("Visit a tree in inorder using temporary links in O(n) time.");
+        break;
+    default:
+        return {};
+    }
+    return {{"category", category}, {"visualization", visualization}, {"description", description}};
+}
+
 QList<TraceStep> Backend::trace(int algorithm, const QList<int> &values, int target) {
+    if (algorithm == Morris)
+        return morrisTraversal(treeFromInsertionOrder(kMorrisInsertionOrders.front()));
     Recorder r(values);
     r.step(0, Start);
     switch (algorithm) {
@@ -246,8 +392,12 @@ QList<TraceStep> Backend::trace(int algorithm, const QList<int> &values, int tar
     return r.steps;
 }
 
+QList<TraceStep> Backend::traceMorris(TreeShape shape, QRandomGenerator &random) {
+    return morrisTraversal(makeMorrisTree(shape, random));
+}
+
 void Backend::setAlgorithm(int algorithm) {
-    if (algorithm < 0 || algorithm >= AlgorithmCount || algorithm == m_algorithm)
+    if (algorithm < NoAlgorithm || algorithm >= AlgorithmCount || algorithm == m_algorithm)
         return;
     setPlaying(false);
     m_algorithm = algorithm;
@@ -311,15 +461,33 @@ QList<int> Backend::randomInput(int algorithm, int *target) {
 
 void Backend::shuffle() {
     setPlaying(false);
-    m_data = randomInput(Bubble);
-    m_sorted = randomInput(BinarySearch, &m_target);
+    if (m_algorithm == Morris) {
+        auto &random = *QRandomGenerator::global();
+        TraceStep next;
+        do {
+            next = makeMorrisTree(TreeShape(random.bounded(int(TreeShape::Count))), random);
+        } while (sameTreeShape(m_morrisTree, next));
+        m_morrisTree = std::move(next);
+    } else {
+        m_data = randomInput(Bubble);
+        m_sorted = randomInput(BinarySearch, &m_target);
+    }
     rebuild();
 }
 
 void Backend::rebuild() {
     m_listing = listing(m_algorithm, m_language);
     emit codeChanged();
-    setRecording(trace(m_algorithm, m_algorithm == BinarySearch ? m_sorted : m_data, m_target), m_target);
+    if (m_algorithm == NoAlgorithm)
+        setRecording({}, m_target);
+    else
+        setRecording(m_algorithm == Morris ? morrisTraversal(m_morrisTree)
+            : trace(m_algorithm, m_algorithm == BinarySearch ? m_sorted : m_data, m_target), m_target);
+}
+
+const TraceStep &Backend::current() const {
+    static const TraceStep empty;
+    return m_steps.isEmpty() ? empty : m_steps.at(m_step);
 }
 
 void Backend::setRecording(QList<TraceStep> steps, int target) {
@@ -340,6 +508,8 @@ void Backend::setRecording(QList<TraceStep> steps, int target) {
 }
 
 void Backend::moveTo(int step) {
+    if (m_steps.isEmpty())
+        return;
     step = std::clamp(step, 0, int(m_steps.size()) - 1);
     if (step == m_step)
         return;

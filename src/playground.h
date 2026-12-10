@@ -33,7 +33,7 @@ public:
     QString diagnostics() const { return m_diagnostics; }
     int errorLine() const { return m_errorLine; }
 
-    Q_INVOKABLE void select(int algorithm, int language = Backend::CSharp);
+    Q_INVOKABLE void select(int algorithm, int language = Backend::Python);
     Q_INVOKABLE void run(const QString &input, const QString &target);
     Q_INVOKABLE void shuffle();
     Q_INVOKABLE void stop();
@@ -77,7 +77,7 @@ private:
     QList<int> m_values{9, 4, 1, 7, 3, 8, 2, 6, 5};
     int m_target = 7;
     int m_algorithm = -1;
-    int m_language = Backend::CSharp;
+    int m_language = Backend::Python;
     int m_errorLine = 0;
     Stage m_stage = Idle;
 };
