@@ -19,6 +19,7 @@ ApplicationWindow {
     Material.background: theme.background
     Material.foreground: theme.foreground
 
+    readonly property int codeSize: width >= 1440 ? 18 : width >= 1100 ? 16 : 14
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
     property bool practiceMode: false
@@ -245,8 +246,6 @@ ApplicationWindow {
     })
     readonly property var categoryKeys: Object.keys(categories)
     readonly property var categoryAlgorithms: algorithms.filter(entry => entry.category === selectedCategory)
-    readonly property var idleAlgorithm: ({ idea: "", best: "", average: "", worst: "", space: "" })
-    readonly property var demoDetails: currentAlgorithm ?? idleAlgorithm
 
     // In the order of Backend::Algorithm. Costs describe the listings shown.
     readonly property var algorithms: [
@@ -594,7 +593,7 @@ ApplicationWindow {
         textFormat: TextEdit.PlainText
         wrapMode: TextEdit.NoWrap
         font.family: "monospace"
-        font.pixelSize: 14
+        font.pixelSize: win.codeSize
         font.features: { "liga": 0, "calt": 0 }
         selectByMouse: true
         Keys.onPressed: event => win.cancelUnmatchedPrefix(event)
@@ -711,54 +710,74 @@ ApplicationWindow {
 
             }
 
-            Label {
-                objectName: "idea"
+            Item {
                 Layout.fillWidth: true
+                Layout.preferredHeight: childrenRect.height
                 visible: !win.practiceMode
-                text: win.demoDetails.idea
-                wrapMode: Text.WordWrap
-                opacity: 0.8
-            }
 
-            Flow {
-                Layout.fillWidth: true
-                visible: !win.practiceMode
-                spacing: 28
-
+                // Measure every demo's text at this width so the row below stays put.
                 Repeater {
-                    model: [
-                        { name: qsTr("Best time"), value: win.demoDetails.best },
-                        { name: qsTr("Average time"), value: win.demoDetails.average },
-                        { name: qsTr("Worst time"), value: win.demoDetails.worst },
-                        { name: qsTr("Extra space"), value: win.demoDetails.space }
-                    ]
-                    delegate: Row {
+                    model: win.algorithms
+                    delegate: ColumnLayout {
+                        id: details
                         required property int index
                         required property var modelData
-                        spacing: 8
+                        visible: backend.algorithm === index
+                        width: parent.width
+                        spacing: 14
 
                         Label {
-                            text: modelData.name
-                            opacity: 0.7
+                            objectName: details.index === backend.algorithm ? "idea" : ""
+                            Layout.fillWidth: true
+                            text: details.modelData.idea
+                            wrapMode: Text.WordWrap
+                            opacity: 0.8
                         }
-                        Label {
-                            objectName: "complexity" + index
-                            text: modelData.value
-                            color: theme.accent
-                            font.bold: true
+
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 28
+
+                            Repeater {
+                                model: [
+                                    { name: qsTr("Best time"), value: details.modelData.best },
+                                    { name: qsTr("Average time"), value: details.modelData.average },
+                                    { name: qsTr("Worst time"), value: details.modelData.worst },
+                                    { name: qsTr("Extra space"), value: details.modelData.space }
+                                ]
+                                delegate: Row {
+                                    required property int index
+                                    required property var modelData
+                                    spacing: 8
+
+                                    Label {
+                                        text: modelData.name
+                                        opacity: 0.7
+                                    }
+                                    Label {
+                                        objectName: details.index === backend.algorithm ? "complexity" + index : ""
+                                        text: modelData.value
+                                        color: theme.accent
+                                        font.bold: true
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            RowLayout {
+            Row {
+                id: demoRow
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.preferredHeight: 0
                 spacing: 20
+                readonly property real columnWidth: (width - spacing) / 2
 
                 ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
+                    width: demoRow.columnWidth
+                    height: demoRow.height
                     spacing: 10
 
                     ColumnLayout {
@@ -883,6 +902,7 @@ ApplicationWindow {
                             active: win.treeDemo
                             sourceComponent: TraversalTree {
                                 player: win.player
+                                textSize: win.codeSize
                                 waitingStructure: win.currentAlgorithm?.waiting ?? ""
                             }
                         }
@@ -924,9 +944,8 @@ ApplicationWindow {
 
                 // Code reads left to right in every language.
                 ColumnLayout {
-                    Layout.preferredWidth: 540
-                    Layout.maximumWidth: 540
-                    Layout.fillHeight: true
+                    width: demoRow.columnWidth
+                    height: demoRow.height
                     spacing: 8
                     LayoutMirroring.enabled: false
                     LayoutMirroring.childrenInherit: true
@@ -978,56 +997,191 @@ ApplicationWindow {
                         opacity: 0.8
                     }
 
-                    CodeScroll {
-                        visible: win.practiceMode && !win.showingExample
+                    Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
-                        CodeArea {
-                            id: practiceEditor
-                            objectName: "practiceEditor"
-                            text: playground.source
-                            readOnly: playground.busy
-                            Accessible.name: qsTr("Your code in %1").arg(win.languageName)
-                            Keys.onPressed: event => {
-                                if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
-                                    return
-                                let key = event.key
-                                if (key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))
-                                    key = Qt.Key_Backtab
-                                const tab = key === Qt.Key_Tab || key === Qt.Key_Backtab
-                                if (readOnly || inputMethodComposing) {
-                                    event.accepted = tab
-                                    return
+                        CodeScroll {
+                            visible: win.practiceMode && !win.showingExample
+                            width: demoRow.columnWidth
+                            height: parent.height
+
+                            CodeArea {
+                                id: practiceEditor
+                                objectName: "practiceEditor"
+                                text: playground.source
+                                readOnly: playground.busy
+                                Accessible.name: qsTr("Your code in %1").arg(win.languageName)
+                                Keys.onPressed: event => {
+                                    if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                                        return
+                                    let key = event.key
+                                    if (key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))
+                                        key = Qt.Key_Backtab
+                                    const tab = key === Qt.Key_Tab || key === Qt.Key_Backtab
+                                    if (readOnly || inputMethodComposing) {
+                                        event.accepted = tab
+                                        return
+                                    }
+                                    if (!tab && key !== Qt.Key_Return && key !== Qt.Key_Enter && key !== Qt.Key_Backspace
+                                            && !(event.text.length === 1 && "()[]{}".includes(event.text)))
+                                        return
+                                    const anchor = cursorPosition === selectionStart ? selectionEnd : selectionStart
+                                    const edit = codeEdit.apply(textDocument, text, anchor, cursorPosition,
+                                        key, event.text, backend.language)
+                                    if (edit.cursor === undefined)
+                                        return
+                                    select(edit.anchor, edit.cursor)
+                                    event.accepted = true
                                 }
-                                if (!tab && key !== Qt.Key_Return && key !== Qt.Key_Enter && key !== Qt.Key_Backspace
-                                        && !(event.text.length === 1 && "()[]{}".includes(event.text)))
-                                    return
-                                const anchor = cursorPosition === selectionStart ? selectionEnd : selectionStart
-                                const edit = codeEdit.apply(textDocument, text, anchor, cursorPosition,
-                                    key, event.text, backend.language)
-                                if (edit.cursor === undefined)
-                                    return
-                                select(edit.anchor, edit.cursor)
-                                event.accepted = true
-                            }
-                            onTextChanged: {
-                                if (text !== playground.source)
-                                    playground.source = text
+                                onTextChanged: {
+                                    if (text !== playground.source)
+                                        playground.source = text
+                                }
                             }
                         }
-                    }
 
-                    CodeScroll {
-                        visible: win.practiceMode && win.showingExample
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
+                        CodeScroll {
+                            visible: win.practiceMode && win.showingExample
+                            width: demoRow.columnWidth
+                            height: parent.height
 
-                        CodeArea {
-                            id: exampleEditor
-                            objectName: "practiceExample"
-                            text: playground.example
-                            readOnly: true
+                            CodeArea {
+                                id: exampleEditor
+                                objectName: "practiceExample"
+                                text: playground.example
+                                readOnly: true
+                            }
+                        }
+
+                        Rectangle {
+                            id: codePanel
+                            objectName: "codePanel"
+                            visible: !win.practiceMode
+                            width: demoRow.columnWidth
+                            height: parent.height
+                            color: win.fade(theme.foreground, 0.05)
+                            border.color: theme.colors.selection
+                            radius: theme.radius
+                            clip: true
+
+                            Flickable {
+                                id: listingViewport
+                                objectName: "codeViewport"
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                clip: true
+                                contentWidth: width
+                                contentHeight: listing.height + 16
+                                flickableDirection: Flickable.VerticalFlick
+                                boundsBehavior: Flickable.StopAtBounds
+
+                                function followLine() {
+                                    const line = listingLines.itemAt(backend.line)
+                                    if (!visible || !line)
+                                        return
+                                    const top = listing.y + line.y - 6
+                                    const bottom = listing.y + line.y + line.height + 6
+                                    contentY = Math.max(0, Math.min(contentHeight - height,
+                                        Math.min(top, Math.max(contentY, bottom - height))))
+                                }
+
+                                onWidthChanged: Qt.callLater(followLine)
+                                onHeightChanged: Qt.callLater(followLine)
+                                onContentHeightChanged: Qt.callLater(followLine)
+                                onVisibleChanged: Qt.callLater(followLine)
+
+                                Connections {
+                                    target: backend
+                                    function onStepChanged() { Qt.callLater(listingViewport.followLine) }
+                                    function onLanguageChanged() { Qt.callLater(listingViewport.followLine) }
+                                    function onAlgorithmChanged() {
+                                        listingViewport.cancelFlick()
+                                        listingViewport.contentY = 0
+                                        Qt.callLater(listingViewport.followLine)
+                                    }
+                                }
+
+                                WheelHandler {
+                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                    enabled: listingViewport.contentHeight > listingViewport.height
+                                    onWheel: event => {
+                                        const delta = event.pixelDelta.y || event.angleDelta.y * win.codeSize / 40
+                                        listingViewport.cancelFlick()
+                                        listingViewport.contentY = Math.max(0, Math.min(
+                                            listingViewport.contentHeight - listingViewport.height,
+                                            listingViewport.contentY - delta))
+                                    }
+                                }
+
+                                ScrollBar.vertical: ScrollBar {
+                                    policy: listingViewport.contentHeight > listingViewport.height
+                                        ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                                }
+
+                                Column {
+                                    id: listing
+                                    x: 10
+                                    y: 8
+                                    width: parent.width - 24
+
+                                    Repeater {
+                                        id: listingLines
+                                        model: backend.code
+                                        delegate: Rectangle {
+                                            id: codeLine
+                                            required property int index
+                                            required property string modelData
+                                            readonly property bool current: backend.line === index
+                                            objectName: "line" + index
+                                            width: listing.width
+                                            height: codeText.implicitHeight + 4
+                                            radius: Math.min(4, theme.radius)
+                                            color: current ? win.fade(theme.accent, 0.28) : "transparent"
+
+                                            Label {
+                                                x: 4
+                                                y: 2
+                                                width: 24
+                                                horizontalAlignment: Text.AlignRight
+                                                text: codeLine.index + 1
+                                                font.family: "monospace"
+                                                font.pixelSize: win.codeSize - 1
+                                                opacity: 0.4
+                                            }
+                                            Label {
+                                                id: codeText
+                                                objectName: "code" + codeLine.index
+                                                x: 38
+                                                y: 2
+                                                width: parent.width - x - 4
+                                                text: codeLine.modelData
+                                                textFormat: Text.PlainText
+                                                wrapMode: Text.Wrap
+                                                font.family: "monospace"
+                                                font.pixelSize: win.codeSize
+                                                // A learner types >= and ==, so show the
+                                                // characters, not the font's ligatures.
+                                                font.features: { "liga": 0, "calt": 0 }
+                                                font.bold: codeLine.current
+
+                                                TextMetrics {
+                                                    id: continuation
+                                                    font: codeText.font
+                                                    text: /^\s*/.exec(codeText.text)[0] + "    "
+                                                }
+
+                                                onLineLaidOut: line => {
+                                                    if (line.number > 0) {
+                                                        line.x = Math.min(width / 2, continuation.advanceWidth)
+                                                        line.width = width - line.x
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1074,67 +1228,6 @@ ApplicationWindow {
                             font.pixelSize: 12
                             readOnly: true
                             selectByMouse: true
-                        }
-                    }
-
-                    Rectangle {
-                        id: codePanel
-                        visible: !win.practiceMode
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        color: win.fade(theme.foreground, 0.05)
-                        border.color: theme.colors.selection
-                        radius: theme.radius
-                        clip: true
-
-                        // A long listing, or one with long lines, shrinks to
-                        // fit rather than being cut off.
-                        readonly property int longest: backend.code.reduce((most, line) => Math.max(most, line.length), 1)
-                        readonly property real rowHeight: Math.max(10, Math.min(26, (height - 28) / Math.max(1, backend.code.length)))
-                        readonly property int codeSize: Math.max(8, Math.floor(Math.min(14, rowHeight * 0.72, (width - 76) / (longest * 0.61))))
-
-                        Column {
-                            x: 12
-                            y: 14
-                            width: parent.width - 24
-
-                            Repeater {
-                                model: backend.code
-                                delegate: Rectangle {
-                                    required property int index
-                                    required property string modelData
-                                    readonly property bool current: backend.line === index
-                                    objectName: "line" + index
-                                    width: parent.width
-                                    height: codePanel.rowHeight
-                                    radius: Math.min(4, theme.radius)
-                                    color: current ? win.fade(theme.accent, 0.28) : "transparent"
-
-                                    Label {
-                                        x: 6
-                                        width: 22
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        horizontalAlignment: Text.AlignRight
-                                        text: index + 1
-                                        font.family: "monospace"
-                                        font.pixelSize: Math.max(8, codePanel.codeSize - 1)
-                                        opacity: 0.4
-                                    }
-                                    Label {
-                                        objectName: "code" + index
-                                        x: 40
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: modelData
-                                        textFormat: Text.PlainText
-                                        font.family: "monospace"
-                                        font.pixelSize: codePanel.codeSize
-                                        // A learner types >= and ==, so show the
-                                        // characters, not the font's ligatures.
-                                        font.features: { "liga": 0, "calt": 0 }
-                                        font.bold: parent.current
-                                    }
-                                }
-                            }
                         }
                     }
                 }

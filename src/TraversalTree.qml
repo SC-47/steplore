@@ -6,11 +6,12 @@ import QtQuick.Shapes
 ColumnLayout {
     id: tree
     required property var player
+    required property int textSize
     property string waitingStructure: ""
     readonly property var waiting: Array.from(player.waiting)
     readonly property color waitingColor: theme.colors.magenta
     objectName: "traversalTree"
-    spacing: 10
+    spacing: 6
 
     Item {
         id: diagram
@@ -24,7 +25,7 @@ ColumnLayout {
         // between them never moves the tree.
         readonly property real columnWidth: (width - stack.width - 8) / Math.max(1, positions.ranks.length)
         readonly property real rowHeight: height / (positions.maxDepth + 1)
-        readonly property real nodeSize: Math.min(46, columnWidth * 0.78, rowHeight * 0.78)
+        readonly property real nodeSize: Math.min(60, columnWidth * 0.85, rowHeight * 0.9)
         readonly property color edgeColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.4)
         readonly property color threadColor: theme.colors.cyan
 
@@ -169,7 +170,7 @@ ColumnLayout {
                     text: node.value
                     color: node.current ? theme.accentForeground : theme.foreground
                     font.bold: node.current || node.predecessor
-                    font.pixelSize: Math.max(1, Math.min(18, node.width * 0.62))
+                    font.pixelSize: Math.max(1, Math.floor(Math.min(tree.textSize === 18 ? 24 : tree.textSize, node.width * 0.66)))
                 }
             }
         }
@@ -181,16 +182,19 @@ ColumnLayout {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
+            anchors.bottomMargin: -queueSlot.height
             width: Math.max(stackTitle.implicitWidth, stackTop.implicitWidth, 48)
+            readonly property int frameCount: diagram.positions.maxDepth + 1
 
             Column {
                 anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 2
+                spacing: 1
 
                 Label {
                     id: stackTitle
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: qsTr("CALL STACK")
+                    font.pixelSize: tree.textSize
                     font.bold: true
                 }
 
@@ -198,6 +202,7 @@ ColumnLayout {
                     id: stackTop
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: qsTr("Top frame")
+                    font.pixelSize: tree.textSize
                     opacity: 0.7
                 }
 
@@ -205,8 +210,8 @@ ColumnLayout {
                     model: stack.visible ? (tree.waiting.length ? tree.waiting.slice().reverse() : [-1]) : []
                     delegate: WaitingNode {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        height: Math.max(1, Math.min(24,
-                            (stack.height - stackTitle.height - stackTop.height - 20) / 9))
+                        height: Math.max(1, Math.min(28,
+                            Math.floor((stack.height - stackTitle.height - stackTop.height - 1) / stack.frameCount) - 1))
                     }
                 }
             }
@@ -214,8 +219,9 @@ ColumnLayout {
     }
 
     Item {
+        id: queueSlot
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.max(24, queueTitle.implicitHeight)
+        Layout.preferredHeight: tree.textSize + 8
 
         RowLayout {
             id: queue
@@ -229,10 +235,12 @@ ColumnLayout {
             Label {
                 id: queueTitle
                 text: qsTr("QUEUE")
+                font.pixelSize: tree.textSize
                 font.bold: true
             }
             Label {
                 text: qsTr("Front")
+                font.pixelSize: tree.textSize
                 opacity: 0.7
             }
             Repeater {
@@ -241,6 +249,7 @@ ColumnLayout {
             }
             Label {
                 text: qsTr("Back")
+                font.pixelSize: tree.textSize
                 opacity: 0.7
             }
             Item { Layout.fillWidth: true }
@@ -252,8 +261,8 @@ ColumnLayout {
         readonly property int node: modelData
         readonly property bool current: node >= 0 && node === tree.player.treeCurrent
         objectName: "waitingNode" + node
-        width: 26
-        height: 24
+        implicitWidth: tree.textSize + 12
+        implicitHeight: tree.textSize + 8
         radius: theme.radius
         color: current ? theme.accent : theme.background
         border.color: node < 0 ? diagram.edgeColor : tree.waitingColor
@@ -263,28 +272,39 @@ ColumnLayout {
             anchors.centerIn: parent
             text: node < 0 ? "—" : tree.player.values[node] ?? ""
             color: parent.current ? theme.accentForeground : theme.foreground
-            font.pixelSize: Math.min(14, parent.height * 0.75)
+            font.pixelSize: Math.max(1, Math.floor(Math.min(tree.textSize, parent.height * 0.8)))
         }
     }
 
-    Flow {
+    Item {
         Layout.fillWidth: true
-        spacing: 12
+        Layout.preferredHeight: childrenRect.height
 
         Repeater {
-            model: [{ color: theme.accent, name: qsTr("Current node") }].concat(
-                tree.waitingStructure ? [
-                    { color: tree.waitingColor, name: tree.waitingStructure === "queue"
-                        ? qsTr("In queue") : qsTr("On call stack") }
-                ] : [
-                    { color: theme.colors.magenta, name: qsTr("Predecessor candidate") },
-                    { color: diagram.threadColor, name: qsTr("Temporary thread") }
-                ], [{ color: theme.colors.green, name: qsTr("Visited") }])
-            delegate: Label {
-                required property var modelData
-                text: modelData.name
-                color: modelData.color
-                font.pixelSize: 13
+            model: ["", "queue", "stack"]
+            delegate: Flow {
+                id: legend
+                required property string modelData
+                width: parent.width
+                visible: modelData === tree.waitingStructure
+                spacing: 10
+
+                Repeater {
+                    model: [{ color: theme.accent, name: qsTr("Current node") }].concat(
+                        legend.modelData ? [
+                            { color: tree.waitingColor, name: legend.modelData === "queue"
+                                ? qsTr("In queue") : qsTr("On call stack") }
+                        ] : [
+                            { color: theme.colors.magenta, name: qsTr("Predecessor candidate") },
+                            { color: diagram.threadColor, name: qsTr("Temporary thread") }
+                        ], [{ color: theme.colors.green, name: qsTr("Visited") }])
+                    delegate: Label {
+                        required property var modelData
+                        text: modelData.name
+                        color: modelData.color
+                        font.pixelSize: tree.textSize
+                    }
+                }
             }
         }
     }
@@ -299,6 +319,7 @@ ColumnLayout {
         Layout.preferredHeight: outputFont.lineSpacing
             * (Math.max(fullVisitOrder.width, fullInorder.width) > width ? 2 : 1)
         font.bold: true
+        font.pixelSize: tree.textSize
 
         FontMetrics { id: outputFont; font: visitOutput.font }
         TextMetrics {

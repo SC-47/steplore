@@ -1096,6 +1096,119 @@ private slots:
         QCOMPARE(playground.errorLine(), 2);
     }
 
+    void codePanelGeometry_data() {
+        QTest::addColumn<QSize>("size");
+        QTest::addColumn<int>("fontSize");
+        QTest::newRow("minimum") << QSize(920, 560) << 14;
+        QTest::newRow("default") << QSize(1100, 720) << 16;
+        QTest::newRow("large") << QSize(1886, 951) << 18;
+    }
+
+    void codePanelGeometry() {
+        QFETCH(QSize, size);
+        QFETCH(int, fontSize);
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Backend backend(nullptr, {}, Backend::NoAlgorithm);
+        Playground playground(nullptr, dir.filePath("practice.ini"));
+        CodeEdit codeEdit;
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("playground", &playground);
+        engine.rootContext()->setContextProperty("codeEdit", &codeEdit);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(size);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        const auto item = [&](const QString &name) { return shown(window->contentItem(), name); };
+        const auto rect = [](QQuickItem *item) {
+            return QRectF(item->mapToScene(QPointF()), item->size());
+        };
+        const auto frame = [&] {
+            QSignalSpy painted(window, &QQuickWindow::afterRendering);
+            window->update();
+            return painted.wait();
+        };
+        const auto algorithms = window->property("algorithms").value<QJSValue>().toVariant().toList();
+        QRectF expected;
+        for (int algorithm = 0; algorithm < Backend::AlgorithmCount; ++algorithm) {
+            window->setProperty("selectedCategory", algorithms.at(algorithm).toMap().value("category"));
+            backend.setAlgorithm(algorithm);
+            for (int language = 0; language < Backend::LanguageCount; ++language) {
+                const int middle = backend.stepCount() / 2;
+                backend.seek(middle);
+                backend.setLanguage(language);
+                for (int step : {middle, 0, backend.stepCount() - 1}) {
+                    backend.seek(step);
+                    QVERIFY(frame());
+                    auto *panel = item("codePanel");
+                    QVERIFY(panel);
+                    const QRectF bounds = rect(panel);
+                    QCOMPARE(bounds.width(), (size.width() - 40 - 20) / 2.0);
+                    if (expected.isNull())
+                        expected = bounds;
+                    QCOMPARE(bounds, expected);
+                    for (int i = 0; i < backend.code().size(); ++i) {
+                        auto *label = item(QString("code%1").arg(i));
+                        QVERIFY(label);
+                        QCOMPARE(label->property("font").value<QFont>().pixelSize(), fontSize);
+                        QVERIFY(rect(label).right() <= bounds.right());
+                        QVERIFY(label->property("contentWidth").toReal() <= label->width() + 1);
+                    }
+                    if (backend.line() >= 0) {
+                        auto *line = item(QString("line%1").arg(backend.line()));
+                        QVERIFY(line);
+                        auto *viewport = item("codeViewport");
+                        QVERIFY(viewport);
+                        QTRY_VERIFY(rect(viewport).contains(rect(line)));
+                    }
+                }
+                if (backend.practiceAvailable()) {
+                    QVERIFY(QMetaObject::invokeMethod(window, "setPracticeMode", Q_ARG(QVariant, true)));
+                    QVERIFY(frame());
+                    auto *editor = item("practiceEditor");
+                    QVERIFY(editor);
+                    QCOMPARE(rect(editor->parentItem()->parentItem()).left(), expected.left());
+                    QCOMPARE(editor->parentItem()->parentItem()->width(), expected.width());
+                    QCOMPARE(editor->property("font").value<QFont>().pixelSize(), fontSize);
+                    QVERIFY(QMetaObject::invokeMethod(window, "toggleExample"));
+                    QVERIFY(frame());
+                    auto *example = item("practiceExample");
+                    QVERIFY(example);
+                    QCOMPARE(rect(example->parentItem()->parentItem()).left(), expected.left());
+                    QCOMPARE(example->parentItem()->parentItem()->width(), expected.width());
+                    QCOMPARE(example->property("font").value<QFont>().pixelSize(), fontSize);
+                    QVERIFY(QMetaObject::invokeMethod(window, "setPracticeMode", Q_ARG(QVariant, false)));
+                }
+            }
+        }
+
+        window->resize(size + QSize(1, 0));
+        QVERIFY(frame());
+        QCOMPARE(item("codePanel")->width(), expected.width() + 0.5);
+        QCOMPARE(rect(item("codePanel")).left(), expected.left() + 0.5);
+
+        if (fontSize == 14) {
+            backend.setAlgorithm(Backend::Morris);
+            backend.setLanguage(Backend::CSharp);
+            auto *viewport = item("codeViewport");
+            QVERIFY(viewport);
+            QVERIFY(frame());
+            QCOMPARE(viewport->property("contentY").toReal(), 0);
+            const QPointF position = viewport->mapToScene(QPointF(50, 50));
+            QWheelEvent wheel(position, window->mapToGlobal(position.toPoint()), {}, {0, -120},
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(window, &wheel);
+            QTRY_VERIFY(viewport->property("contentY").toReal() > 0);
+            backend.setAlgorithm(Backend::DepthFirst);
+            QCOMPARE(viewport->property("contentY").toReal(), 0);
+        }
+    }
+
     void windowLoadsAndAnswersTheKeyboard() {
         // A temp language and theme, so the test never depends on the desktop's.
         QTemporaryDir dir;
