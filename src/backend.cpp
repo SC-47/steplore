@@ -319,11 +319,96 @@ QList<TraceStep> morrisTraversal(TraceStep frame) {
     return steps;
 }
 
+// Breadth-first and depth-first steps map their notes directly to listing lines.
+struct TreeRecorder {
+    TraceStep frame;
+    QList<TraceStep> steps;
+
+    void record(Backend::Note note, int current = -1, int a = -1, int b = -1) {
+        frame.line = note;
+        frame.note = note;
+        frame.treeCurrent = current;
+        frame.noteA = frame.values.value(a < 0 ? current : a);
+        frame.noteB = frame.values.value(b);
+        steps << frame;
+    }
+
+    void visit(int node) {
+        frame.output << frame.values.at(node);
+        record(Backend::VisitNode, node);
+    }
+};
+
+void breadthFirst(TreeRecorder &r) {
+    auto &queue = r.frame.waiting;
+    queue << 0;
+    r.record(Backend::EnqueueRoot, -1, 0);
+    while (!queue.isEmpty()) {
+        const int node = queue.takeFirst();
+        r.record(Backend::DequeueNode, node);
+        r.visit(node);
+        const int left = r.frame.treeLeft.at(node);
+        const int right = r.frame.treeRight.at(node);
+        if (left >= 0) {
+            queue << left;
+            r.record(Backend::EnqueueLeft, node, node, left);
+        }
+        if (right >= 0) {
+            queue << right;
+            r.record(Backend::EnqueueRight, node, node, right);
+        }
+    }
+}
+
+void depthFirst(TreeRecorder &r) {
+    auto &stack = r.frame.waiting;
+    stack << 0;
+    r.record(Backend::PushRoot, -1, 0);
+    while (!stack.isEmpty()) {
+        const int node = stack.takeLast();
+        r.record(Backend::PopNode, node);
+        r.visit(node);
+        const int right = r.frame.treeRight.at(node);
+        const int left = r.frame.treeLeft.at(node);
+        if (right >= 0) {
+            stack << right;
+            r.record(Backend::PushRight, node, node, right);
+        }
+        if (left >= 0) {
+            stack << left;
+            r.record(Backend::PushLeft, node, node, left);
+        }
+    }
+}
+
+bool isTreeDemo(int algorithm) {
+    return algorithm >= Backend::Morris && algorithm < Backend::AlgorithmCount;
+}
+
+QList<TraceStep> treeTraversal(int algorithm, TraceStep tree) {
+    switch (algorithm) {
+    case Backend::Morris:
+        return morrisTraversal(std::move(tree));
+    case Backend::BreadthFirst:
+    case Backend::DepthFirst: {
+        TreeRecorder recorder{std::move(tree), {}};
+        if (algorithm == Backend::BreadthFirst)
+            breadthFirst(recorder);
+        else
+            depthFirst(recorder);
+        recorder.record(Backend::TreeWalkDone);
+        return recorder.steps;
+    }
+    default:
+        return {};
+    }
+}
+
 } // namespace
 
 Backend::Backend(QObject *parent, const QString &settingsFile, int initialAlgorithm)
     : QObject(parent), m_settingsFile(settingsFile), m_algorithm(initialAlgorithm),
-      m_morrisTree(treeFromInsertionOrder(kMorrisInsertionOrders.front())) {
+      m_tree(treeFromInsertionOrder(kMorrisInsertionOrders.front())) {
     if (!m_settingsFile.isEmpty()) {
         const int language
             = kLanguageKeys.indexOf(QSettings(m_settingsFile, QSettings::IniFormat).value("language").toString());
@@ -341,8 +426,8 @@ Backend::Backend(QObject *parent, const QString &settingsFile, int initialAlgori
 }
 
 QVariantMap Backend::algorithmInfo(int algorithm) const {
-    QString category = "sorting";
-    QString visualization = "bars";
+    QString category = isTreeDemo(algorithm) ? "traversal" : "sorting";
+    QString visualization = isTreeDemo(algorithm) ? "tree" : "bars";
     QString description;
     switch (algorithm) {
     case Bubble:
@@ -366,9 +451,13 @@ QVariantMap Backend::algorithmInfo(int algorithm) const {
         description = tr("Halve the search range in a sorted array in O(log n) time.");
         break;
     case Morris:
-        category = "traversal";
-        visualization = "tree";
         description = tr("Visit a tree in inorder using temporary links in O(n) time.");
+        break;
+    case BreadthFirst:
+        description = tr("Visit a tree level by level with a queue in O(n) time.");
+        break;
+    case DepthFirst:
+        description = tr("Visit a tree in preorder using a stack in O(n) time.");
         break;
     default:
         return {};
@@ -377,8 +466,8 @@ QVariantMap Backend::algorithmInfo(int algorithm) const {
 }
 
 QList<TraceStep> Backend::trace(int algorithm, const QList<int> &values, int target) {
-    if (algorithm == Morris)
-        return morrisTraversal(treeFromInsertionOrder(kMorrisInsertionOrders.front()));
+    if (isTreeDemo(algorithm))
+        return treeTraversal(algorithm, treeFromInsertionOrder(kMorrisInsertionOrders.front()));
     Recorder r(values);
     r.step(0, Start);
     switch (algorithm) {
@@ -392,8 +481,12 @@ QList<TraceStep> Backend::trace(int algorithm, const QList<int> &values, int tar
     return r.steps;
 }
 
+QList<TraceStep> Backend::traceTree(int algorithm, TreeShape shape, QRandomGenerator &random) {
+    return treeTraversal(algorithm, makeMorrisTree(shape, random));
+}
+
 QList<TraceStep> Backend::traceMorris(TreeShape shape, QRandomGenerator &random) {
-    return morrisTraversal(makeMorrisTree(shape, random));
+    return traceTree(Morris, shape, random);
 }
 
 void Backend::setAlgorithm(int algorithm) {
@@ -461,13 +554,13 @@ QList<int> Backend::randomInput(int algorithm, int *target) {
 
 void Backend::shuffle() {
     setPlaying(false);
-    if (m_algorithm == Morris) {
+    if (isTreeDemo(m_algorithm)) {
         auto &random = *QRandomGenerator::global();
         TraceStep next;
         do {
             next = makeMorrisTree(TreeShape(random.bounded(int(TreeShape::Count))), random);
-        } while (sameTreeShape(m_morrisTree, next));
-        m_morrisTree = std::move(next);
+        } while (sameTreeShape(m_tree, next));
+        m_tree = std::move(next);
     } else {
         m_data = randomInput(Bubble);
         m_sorted = randomInput(BinarySearch, &m_target);
@@ -481,7 +574,7 @@ void Backend::rebuild() {
     if (m_algorithm == NoAlgorithm)
         setRecording({}, m_target);
     else
-        setRecording(m_algorithm == Morris ? morrisTraversal(m_morrisTree)
+        setRecording(isTreeDemo(m_algorithm) ? treeTraversal(m_algorithm, m_tree)
             : trace(m_algorithm, m_algorithm == BinarySearch ? m_sorted : m_data, m_target), m_target);
 }
 

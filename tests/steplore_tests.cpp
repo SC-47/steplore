@@ -504,6 +504,190 @@ private slots:
         QCOMPARE(treePreorder(backend.values(), backend.treeLeft(), backend.originalRight()), lastShape);
     }
 
+    void breadthFirstRecordsItsQueue() {
+        using Shape = Backend::TreeShape;
+        const auto verify = [&](Shape shape, quint32 seed) {
+            QRandomGenerator random(seed);
+            const auto tree = Backend::traceMorris(shape, random).first();
+            QList<QList<int>> levels;
+            const std::function<void(int, int)> collect = [&](int node, int depth) {
+                if (node < 0)
+                    return;
+                if (levels.size() == depth)
+                    levels.append(QList<int>{});
+                levels[depth] << tree.values.at(node);
+                collect(tree.treeLeft.at(node), depth + 1);
+                collect(tree.treeRight.at(node), depth + 1);
+            };
+            collect(0, 0);
+            QList<int> levelOrder;
+            for (const auto &level : levels)
+                levelOrder += level;
+
+            QRandomGenerator sameSeed(seed);
+            const auto steps = Backend::traceTree(Backend::BreadthFirst, shape, sameSeed);
+            QVERIFY(steps.size() > 1);
+            QList<int> waiting;
+            QList<int> output;
+            int current = -1;
+            for (const auto &step : steps) {
+                QCOMPARE(step.values, tree.values);
+                QCOMPARE(step.treeLeft, tree.treeLeft);
+                QCOMPARE(step.treeRight, tree.treeRight);
+                switch (step.note) {
+                case Backend::EnqueueRoot:
+                    QVERIFY(waiting.isEmpty() && output.isEmpty());
+                    waiting << 0;
+                    break;
+                case Backend::DequeueNode:
+                    QVERIFY(!waiting.isEmpty());
+                    current = waiting.takeFirst();
+                    break;
+                case Backend::VisitNode:
+                    QVERIFY(current >= 0);
+                    output << tree.values.at(current);
+                    break;
+                case Backend::EnqueueLeft:
+                case Backend::EnqueueRight: {
+                    QVERIFY(current >= 0);
+                    const int child = (step.note == Backend::EnqueueLeft ? tree.treeLeft : tree.treeRight).at(current);
+                    QVERIFY(child >= 0);
+                    waiting << child;
+                    break;
+                }
+                case Backend::TreeWalkDone:
+                    current = -1;
+                    QVERIFY(waiting.isEmpty());
+                    break;
+                default:
+                    QFAIL("Unexpected traversal note");
+                }
+                QCOMPARE(step.waiting, waiting);
+                QCOMPARE(step.treeCurrent, current);
+                QCOMPARE(step.output, output);
+                QCOMPARE(output, levelOrder.first(output.size()));
+                for (int language = 0; language < Backend::LanguageCount; ++language) {
+                    const auto listing = Backend::listing(Backend::BreadthFirst, language);
+                    QVERIFY(listing.at.contains(step.line));
+                    QVERIFY(listing.at.value(step.line) >= 0);
+                    QVERIFY(listing.at.value(step.line) < listing.lines.size());
+                }
+            }
+            QCOMPARE(steps.last().note, int(Backend::TreeWalkDone));
+            QCOMPARE(steps.last().output, levelOrder);
+        };
+        for (int shape = 0; shape < int(Shape::Irregular); ++shape)
+            verify(Shape(shape), 0);
+        for (quint32 seed = 0; seed < 100; ++seed)
+            verify(Shape::Irregular, seed);
+    }
+
+    void depthFirstRecordsItsStack() {
+        using Shape = Backend::TreeShape;
+        enum Action { Root, Pop, Visit, Right, Left, Done };
+        const Backend::Note notes[] = {
+            Backend::PushRoot, Backend::PopNode, Backend::VisitNode,
+            Backend::PushRight, Backend::PushLeft, Backend::TreeWalkDone
+        };
+        const QString lines[][Backend::LanguageCount] = {
+            {"stack = [root]", "stack.Push(root)", "stack: TreeNode[] = [root]", "stack = [root]", "vec![root]"},
+            {"stack.pop()", "stack.Pop()", "stack.pop()", "stack.pop()", "stack.pop()"},
+            {"visit(node.value)", "visit(node.Value)", "visit(node.value)", "visit(node.value)", "visit(node.value)"},
+            {"stack.append(node.right)", "stack.Push(node.Right)", "stack.push(node.right)", "stack.push(node.right)", "stack.push(right)"},
+            {"stack.append(node.left)", "stack.Push(node.Left)", "stack.push(node.left)", "stack.push(node.left)", "stack.push(left)"},
+            {"while stack:", "while (stack.Count > 0)", "while (stack.length > 0)", "while (stack.length > 0)", "while let Some(index) = stack.pop()"}
+        };
+        const auto verify = [&](Shape shape, quint32 seed) {
+            QRandomGenerator random(seed);
+            const auto tree = Backend::traceMorris(shape, random).first();
+            random.seed(seed);
+            const auto steps = Backend::traceTree(Backend::DepthFirst, shape, random);
+            QCOMPARE(steps.size(), 3 * tree.values.size() + 1);
+
+            QList<int> output;
+            qsizetype index = 0;
+            const auto check = [&](Action action, const QList<int> &waiting, int current) {
+                const auto &step = steps.at(index++);
+                QCOMPARE(step.values, tree.values);
+                QCOMPARE(step.treeLeft, tree.treeLeft);
+                QCOMPARE(step.treeRight, tree.treeRight);
+                QCOMPARE(step.waiting, waiting);
+                QCOMPARE(step.treeCurrent, current);
+                QCOMPARE(step.output, output);
+                QCOMPARE(step.note, int(notes[action]));
+                if (action != Done)
+                    QCOMPARE(step.noteA, tree.values.at(action == Root ? 0 : current));
+                if (action == Right || action == Left)
+                    QCOMPARE(step.noteB, tree.values.at(waiting.last()));
+                for (int language = 0; language < Backend::LanguageCount; ++language) {
+                    const auto listing = Backend::listing(Backend::DepthFirst, language);
+                    const int line = listing.at.value(step.line, -1);
+                    QVERIFY(line >= 0 && line < listing.lines.size());
+                    QVERIFY2(listing.lines.at(line).contains(lines[action][language]),
+                             qPrintable(listing.lines.at(line)));
+                }
+            };
+
+            // Recursion gives the preorder independently. Pending right siblings
+            // are inherited from ancestors, in order from the bottom of the stack.
+            const std::function<void(int, QList<int>)> walk = [&](int node, QList<int> siblings) {
+                check(Pop, siblings, node);
+                output << tree.values.at(node);
+                check(Visit, siblings, node);
+                const int right = tree.treeRight.at(node);
+                const int left = tree.treeLeft.at(node);
+                if (right >= 0) {
+                    siblings << right;
+                    check(Right, siblings, node);
+                }
+                if (left >= 0) {
+                    check(Left, siblings + QList<int>{left}, node);
+                    walk(left, siblings);
+                }
+                if (right >= 0) {
+                    siblings.removeLast();
+                    walk(right, siblings);
+                }
+            };
+            check(Root, {0}, -1);
+            walk(0, {});
+            check(Done, {}, -1);
+            QCOMPARE(index, steps.size());
+            QCOMPARE(steps.last().output, treePreorder(tree.values, tree.treeLeft, tree.treeRight));
+        };
+        for (int shape = 0; shape < int(Shape::Irregular); ++shape)
+            verify(Shape(shape), 0);
+        for (quint32 seed = 0; seed < 100; ++seed)
+            verify(Shape::Irregular, seed);
+    }
+
+    void treeDemosShareTheTreeAndShuffleRestartsPlayback() {
+        Backend backend;
+        backend.setAlgorithm(Backend::Morris);
+        const auto shape = [&] { return treePreorder(backend.values(), backend.treeLeft(), backend.originalRight()); };
+        for (int algorithm : {Backend::BreadthFirst, Backend::DepthFirst, Backend::Morris}) {
+            const auto before = shape();
+            const auto values = backend.values();
+            backend.next();
+            backend.toggle();
+            backend.setAlgorithm(algorithm);
+            QCOMPARE(shape(), before);
+            QCOMPARE(backend.values(), values);
+            QCOMPARE(backend.step(), 0);
+            QVERIFY(!backend.playing());
+            QVERIFY(!backend.practiceAvailable());
+
+            backend.next();
+            backend.toggle();
+            QVERIFY(backend.playing());
+            backend.shuffle();
+            QVERIFY(shape() != before);
+            QVERIFY(!backend.playing());
+            QCOMPARE(backend.step(), 0);
+            QVERIFY(backend.output().isEmpty());
+        }
+    }
+
     void everyLanguageHasALineForEveryStep() {
         // Whatever line of the Python a step names, each other language shows
         // a line of its own for it, so the highlight never goes missing.
@@ -967,6 +1151,119 @@ private slots:
         QCOMPARE(playground.summary(), QString("Compilation failed."));
         QVERIFY2(playground.diagnostics().contains(diagnostic), qPrintable(playground.diagnostics()));
         QCOMPARE(playground.errorLine(), 2);
+    }
+
+    void codePanelGeometry_data() {
+        QTest::addColumn<QSize>("size");
+        QTest::addColumn<int>("fontSize");
+        QTest::newRow("minimum") << QSize(920, 560) << 14;
+        QTest::newRow("default") << QSize(1100, 720) << 16;
+        QTest::newRow("large") << QSize(1886, 951) << 18;
+    }
+
+    void codePanelGeometry() {
+        QFETCH(QSize, size);
+        QFETCH(int, fontSize);
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        Backend backend(nullptr, {}, Backend::NoAlgorithm);
+        Playground playground(nullptr, dir.filePath("practice.ini"));
+        CodeEdit codeEdit;
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("playground", &playground);
+        engine.rootContext()->setContextProperty("codeEdit", &codeEdit);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->resize(size);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        const auto item = [&](const QString &name) { return shown(window->contentItem(), name); };
+        const auto rect = [](QQuickItem *item) {
+            return QRectF(item->mapToScene(QPointF()), item->size());
+        };
+        const auto frame = [&] {
+            QSignalSpy painted(window, &QQuickWindow::afterRendering);
+            window->update();
+            return painted.wait();
+        };
+        const auto algorithms = window->property("algorithms").value<QJSValue>().toVariant().toList();
+        QRectF expected;
+        for (int algorithm = 0; algorithm < Backend::AlgorithmCount; ++algorithm) {
+            window->setProperty("selectedCategory", algorithms.at(algorithm).toMap().value("category"));
+            backend.setAlgorithm(algorithm);
+            for (int language = 0; language < Backend::LanguageCount; ++language) {
+                const int middle = backend.stepCount() / 2;
+                backend.seek(middle);
+                backend.setLanguage(language);
+                for (int step : {middle, 0, backend.stepCount() - 1}) {
+                    backend.seek(step);
+                    QVERIFY(frame());
+                    auto *panel = item("codePanel");
+                    QVERIFY(panel);
+                    const QRectF bounds = rect(panel);
+                    QCOMPARE(bounds.width(), (size.width() - 40 - 20) / 2.0);
+                    if (expected.isNull())
+                        expected = bounds;
+                    QCOMPARE(bounds, expected);
+                    for (int i = 0; i < backend.code().size(); ++i) {
+                        auto *label = item(QString("code%1").arg(i));
+                        QVERIFY(label);
+                        QCOMPARE(label->property("font").value<QFont>().pixelSize(), fontSize);
+                        QVERIFY(rect(label).right() <= bounds.right());
+                        QVERIFY(label->property("contentWidth").toReal() <= label->width() + 1);
+                    }
+                    if (backend.line() >= 0) {
+                        auto *line = item(QString("line%1").arg(backend.line()));
+                        QVERIFY(line);
+                        auto *viewport = item("codeViewport");
+                        QVERIFY(viewport);
+                        QTRY_VERIFY(rect(viewport).contains(rect(line)));
+                    }
+                }
+                if (backend.practiceAvailable()) {
+                    QVERIFY(QMetaObject::invokeMethod(window, "setPracticeMode", Q_ARG(QVariant, true)));
+                    QVERIFY(frame());
+                    auto *editor = item("practiceEditor");
+                    QVERIFY(editor);
+                    QCOMPARE(rect(editor->parentItem()->parentItem()).left(), expected.left());
+                    QCOMPARE(editor->parentItem()->parentItem()->width(), expected.width());
+                    QCOMPARE(editor->property("font").value<QFont>().pixelSize(), fontSize);
+                    QVERIFY(QMetaObject::invokeMethod(window, "toggleExample"));
+                    QVERIFY(frame());
+                    auto *example = item("practiceExample");
+                    QVERIFY(example);
+                    QCOMPARE(rect(example->parentItem()->parentItem()).left(), expected.left());
+                    QCOMPARE(example->parentItem()->parentItem()->width(), expected.width());
+                    QCOMPARE(example->property("font").value<QFont>().pixelSize(), fontSize);
+                    QVERIFY(QMetaObject::invokeMethod(window, "setPracticeMode", Q_ARG(QVariant, false)));
+                }
+            }
+        }
+
+        window->resize(size + QSize(1, 0));
+        QVERIFY(frame());
+        QCOMPARE(item("codePanel")->width(), expected.width() + 0.5);
+        QCOMPARE(rect(item("codePanel")).left(), expected.left() + 0.5);
+
+        if (fontSize == 14) {
+            backend.setAlgorithm(Backend::Morris);
+            backend.setLanguage(Backend::CSharp);
+            auto *viewport = item("codeViewport");
+            QVERIFY(viewport);
+            QVERIFY(frame());
+            QCOMPARE(viewport->property("contentY").toReal(), 0);
+            const QPointF position = viewport->mapToScene(QPointF(50, 50));
+            QWheelEvent wheel(position, window->mapToGlobal(position.toPoint()), {}, {0, -120},
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(window, &wheel);
+            QTRY_VERIFY(viewport->property("contentY").toReal() > 0);
+            backend.setAlgorithm(Backend::DepthFirst);
+            QCOMPARE(viewport->property("contentY").toReal(), 0);
+        }
     }
 
     void windowLoadsAndAnswersTheKeyboard() {
@@ -1491,6 +1788,10 @@ private slots:
         auto *exampleFlickable = example->parentItem()->parentItem();
         QTRY_VERIFY(exampleFlickable->property("contentWidth").toReal() > exampleFlickable->width());
         QCOMPARE(example->property("lineCount").toInt(), 1);
+        // A pending layout resize can stop the wheel flick before its first tick.
+        QSignalSpy rendered(window, &QQuickWindow::afterRendering);
+        window->update();
+        QVERIFY(rendered.wait());
         const QPointF wheelPosition = exampleFlickable->mapToScene(QPointF(50, 50));
         QWheelEvent wheel(wheelPosition, window->mapToGlobal(wheelPosition.toPoint()), {}, {-120, 0},
                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
@@ -1608,6 +1909,89 @@ private slots:
                 }
             }
         }
+
+        QVERIFY(!shown(tree, "traversalQueue")->isVisible());
+        QVERIFY(!shown(tree, "traversalStack")->isVisible());
+        const auto verifyPanel = [&](QQuickItem *panel, const QList<TraceStep> &steps, int capacity, bool vertical) {
+            backend.setRecording(steps, -1);
+            auto *root = shown(tree, "treeNode0");
+            QTRY_VERIFY(root && root->width() > 0);
+            QSignalSpy frame(window, &QQuickWindow::afterAnimating);
+            window->update();
+            QVERIFY(frame.wait());
+            const QPointF rootPosition = root->mapToItem(tree, QPointF());
+            const auto widest = std::find_if(steps.begin(), steps.end(), [=](const TraceStep &step) {
+                return step.waiting.size() == capacity;
+            });
+            QVERIFY(widest != steps.end());
+            backend.seek(widest - steps.begin());
+            window->update();
+            QVERIFY(frame.wait());
+            const QRectF panelBounds(QPointF(), panel->size());
+            QPointF previous(-1, -1);
+            for (int i = 0; i < capacity; ++i) {
+                const int node = widest->waiting.at(vertical ? capacity - 1 - i : i);
+                const QString name = "waitingNode" + QString::number(node);
+                QTRY_VERIFY(shown(panel, name));
+                auto *chip = shown(panel, name);
+                const auto position = chip->mapToItem(panel, QPointF());
+                QVERIFY(panelBounds.contains(QRectF(position, chip->size())));
+                QVERIFY(vertical ? position.y() > previous.y() : position.x() > previous.x());
+                previous = position;
+            }
+            QCOMPARE(root->mapToItem(tree, QPointF()), rootPosition);
+            backend.seek(steps.size() - 1);
+            window->update();
+            QVERIFY(frame.wait());
+            QVERIFY(shown(panel, "waitingNode-1"));
+            QCOMPARE(root->mapToItem(tree, QPointF()), rootPosition);
+        };
+
+        key(Qt::Key_J);
+        QCOMPARE(backend.algorithm(), int(Backend::BreadthFirst));
+        auto *queue = shown(tree, "traversalQueue");
+        QVERIFY(queue && queue->isVisible());
+        QVERIFY(!shown(tree, "traversalStack")->isVisible());
+        QVERIFY(!practiceTab->isEnabled());
+        // Five pending nodes would require a full nine-node tree. The generator's
+        // irregular trees have a single-child node, so the balanced preset is as wide as it gets.
+        verifyPanel(queue, Backend::traceTree(Backend::BreadthFirst, Backend::TreeShape::Balanced, random), 4, false);
+
+        key(Qt::Key_J);
+        QCOMPARE(backend.algorithm(), int(Backend::DepthFirst));
+        auto *stack = shown(tree, "traversalStack");
+        QVERIFY(stack && stack->isVisible());
+        QVERIFY(!queue->isVisible());
+        QVERIFY(!practiceTab->isEnabled());
+        // The left-heavy preset reaches four pending nodes. Five would need
+        // four forks and five leaves, with no room for a single-child node.
+        verifyPanel(stack, Backend::traceTree(Backend::DepthFirst, Backend::TreeShape::LeftHeavy, random), 4, true);
+
+        // Switching demos must leave every node exactly where it was.
+        const QSize originalSize = window->size();
+        for (const QSize &size : {window->minimumSize(), QSize(1100, 720)}) {
+            window->resize(size);
+            QList<QRectF> expected;
+            for (const int algorithm : {Backend::Morris, Backend::BreadthFirst, Backend::DepthFirst}) {
+                backend.setAlgorithm(algorithm);
+                QTRY_COMPARE(window->size(), size);
+                QSignalSpy frame(window, &QQuickWindow::afterAnimating);
+                for (int i = 0; i < 2; ++i) {
+                    window->update();
+                    QVERIFY(frame.wait());
+                }
+                QList<QRectF> nodes;
+                for (int i = 0; i < backend.treeLeft().size(); ++i) {
+                    auto *node = shown(window->contentItem(), "treeNode" + QString::number(i));
+                    QVERIFY(node);
+                    nodes << node->mapRectToScene(QRectF(QPointF(), node->size()));
+                }
+                if (expected.isEmpty())
+                    expected = nodes;
+                QCOMPARE(nodes, expected);
+            }
+        }
+        window->resize(originalSize);
 
         QSignalSpy quit(&engine, &QQmlEngine::quit);
         QTest::keyClick(window, Qt::Key_Z, Qt::ShiftModifier);
