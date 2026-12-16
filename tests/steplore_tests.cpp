@@ -1791,6 +1791,32 @@ private slots:
         QVERIFY(!practiceTab->isEnabled());
         verifyPanel(stack, Backend::traceTree(Backend::DepthFirst, Backend::TreeShape::LeftChain, random), 9, true);
 
+        // Switching demos must leave every node exactly where it was.
+        const QSize originalSize = window->size();
+        for (const QSize &size : {window->minimumSize(), QSize(1100, 720)}) {
+            window->resize(size);
+            QList<QRectF> expected;
+            for (const int algorithm : {Backend::Morris, Backend::BreadthFirst, Backend::DepthFirst}) {
+                backend.setAlgorithm(algorithm);
+                QTRY_COMPARE(window->size(), size);
+                QSignalSpy frame(window, &QQuickWindow::afterAnimating);
+                for (int i = 0; i < 2; ++i) {
+                    window->update();
+                    QVERIFY(frame.wait());
+                }
+                QList<QRectF> nodes;
+                for (int i = 0; i < backend.treeLeft().size(); ++i) {
+                    auto *node = shown(window->contentItem(), "treeNode" + QString::number(i));
+                    QVERIFY(node);
+                    nodes << node->mapRectToScene(QRectF(QPointF(), node->size()));
+                }
+                if (expected.isEmpty())
+                    expected = nodes;
+                QCOMPARE(nodes, expected);
+            }
+        }
+        window->resize(originalSize);
+
         QSignalSpy quit(&engine, &QQmlEngine::quit);
         QTest::keyClick(window, Qt::Key_Z, Qt::ShiftModifier);
         QCOMPARE(quit.count(), 0);

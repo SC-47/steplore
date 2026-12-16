@@ -20,7 +20,9 @@ ColumnLayout {
         LayoutMirroring.childrenInherit: true
 
         readonly property var positions: positionNodes(tree.player.treeLeft, tree.player.originalRight)
-        readonly property real columnWidth: (width - (stack.visible ? stack.width + 8 : 0)) / Math.max(1, positions.ranks.length)
+        // Every demo leaves room for the stack and the queue, so switching
+        // between them never moves the tree.
+        readonly property real columnWidth: (width - stack.width - 8) / Math.max(1, positions.ranks.length)
         readonly property real rowHeight: height / (positions.maxDepth + 1)
         readonly property real nodeSize: Math.min(46, columnWidth * 0.78, rowHeight * 0.78)
         readonly property color edgeColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.4)
@@ -167,7 +169,7 @@ ColumnLayout {
                     text: node.value
                     color: node.current ? theme.accentForeground : theme.foreground
                     font.bold: node.current || node.predecessor
-                    font.pixelSize: Math.max(1, Math.min(18, node.width * (tree.waitingStructure ? 0.62 : 0.5)))
+                    font.pixelSize: Math.max(1, Math.min(18, node.width * 0.62))
                 }
             }
         }
@@ -211,32 +213,38 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
-        id: queue
-        objectName: "traversalQueue"
-        visible: tree.waitingStructure === "queue"
+    Item {
         Layout.fillWidth: true
-        spacing: 8
-        LayoutMirroring.enabled: false
-        LayoutMirroring.childrenInherit: true
+        Layout.preferredHeight: Math.max(24, queueTitle.implicitHeight)
 
-        Label {
-            text: qsTr("QUEUE")
-            font.bold: true
+        RowLayout {
+            id: queue
+            objectName: "traversalQueue"
+            visible: tree.waitingStructure === "queue"
+            anchors.fill: parent
+            spacing: 8
+            LayoutMirroring.enabled: false
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                id: queueTitle
+                text: qsTr("QUEUE")
+                font.bold: true
+            }
+            Label {
+                text: qsTr("Front")
+                opacity: 0.7
+            }
+            Repeater {
+                model: queue.visible ? (tree.waiting.length ? tree.waiting : [-1]) : []
+                delegate: WaitingNode {}
+            }
+            Label {
+                text: qsTr("Back")
+                opacity: 0.7
+            }
+            Item { Layout.fillWidth: true }
         }
-        Label {
-            text: qsTr("Front")
-            opacity: 0.7
-        }
-        Repeater {
-            model: queue.visible ? (tree.waiting.length ? tree.waiting : [-1]) : []
-            delegate: WaitingNode {}
-        }
-        Label {
-            text: qsTr("Back")
-            opacity: 0.7
-        }
-        Item { Layout.fillWidth: true }
     }
 
     component WaitingNode: Rectangle {
@@ -288,15 +296,20 @@ ColumnLayout {
         text: (tree.waitingStructure ? qsTr("Visit order: %1") : qsTr("Inorder output: %1"))
             .arg(Array.from(tree.player.output).join(" → ") || "—")
         wrapMode: Text.WordWrap
-        Layout.preferredHeight: tree.waitingStructure
-            ? outputFont.lineSpacing * (fullOutput.width > width ? 2 : 1) : implicitHeight
+        Layout.preferredHeight: outputFont.lineSpacing
+            * (Math.max(fullVisitOrder.width, fullInorder.width) > width ? 2 : 1)
         font.bold: true
 
         FontMetrics { id: outputFont; font: visitOutput.font }
         TextMetrics {
-            id: fullOutput
+            id: fullVisitOrder
             font: visitOutput.font
             text: qsTr("Visit order: %1").arg(Array.from(tree.player.values).join(" → "))
+        }
+        TextMetrics {
+            id: fullInorder
+            font: visitOutput.font
+            text: qsTr("Inorder output: %1").arg(Array.from(tree.player.values).join(" → "))
         }
     }
 }
