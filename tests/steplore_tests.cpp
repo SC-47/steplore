@@ -1788,6 +1788,10 @@ private slots:
         auto *exampleFlickable = example->parentItem()->parentItem();
         QTRY_VERIFY(exampleFlickable->property("contentWidth").toReal() > exampleFlickable->width());
         QCOMPARE(example->property("lineCount").toInt(), 1);
+        // A pending layout resize can stop the wheel flick before its first tick.
+        QSignalSpy rendered(window, &QQuickWindow::afterRendering);
+        window->update();
+        QVERIFY(rendered.wait());
         const QPointF wheelPosition = exampleFlickable->mapToScene(QPointF(50, 50));
         QWheelEvent wheel(wheelPosition, window->mapToGlobal(wheelPosition.toPoint()), {}, {-120, 0},
                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
