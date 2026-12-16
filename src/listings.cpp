@@ -581,6 +581,142 @@ Listing morris(int language) {
     return {};
 }
 
+Listing breadthFirst(int language) {
+    using B = Backend;
+    const Listing ts{{"function bfs(root: TreeNode | null, visit: (value: number) => void): void {",
+                      "  if (root === null) return;",
+                      "  const queue: TreeNode[] = [root];",
+                      "  while (queue.length > 0) {",
+                      "    const node = queue.shift()!;",
+                      "    visit(node.value);",
+                      "    if (node.left !== null) queue.push(node.left);",
+                      "    if (node.right !== null) queue.push(node.right);",
+                      "  }",
+                      "}"},
+                     {{B::EnqueueRoot, 2}, {B::DequeueNode, 4}, {B::VisitNode, 5},
+                      {B::EnqueueLeft, 6}, {B::EnqueueRight, 7}, {B::TreeWalkDone, 3}}};
+    switch (language) {
+    case B::Python:
+        return {{"from collections import deque",
+                 "",
+                 "def bfs(root, visit):",
+                 "    if root is None:",
+                 "        return",
+                 "    queue = deque([root])",
+                 "    while queue:",
+                 "        node = queue.popleft()",
+                 "        visit(node.value)",
+                 "        if node.left is not None:",
+                 "            queue.append(node.left)",
+                 "        if node.right is not None:",
+                 "            queue.append(node.right)"},
+                {{B::EnqueueRoot, 5}, {B::DequeueNode, 7}, {B::VisitNode, 8},
+                 {B::EnqueueLeft, 10}, {B::EnqueueRight, 12}, {B::TreeWalkDone, 6}}};
+    case B::CSharp:
+        return {{"static void Bfs(Node? root, Action<int> visit)",
+                 "{",
+                 "    if (root is null) return;",
+                 "    var queue = new Queue<Node>();",
+                 "    queue.Enqueue(root);",
+                 "    while (queue.Count > 0)",
+                 "    {",
+                 "        var node = queue.Dequeue();",
+                 "        visit(node.Value);",
+                 "        if (node.Left is not null) queue.Enqueue(node.Left);",
+                 "        if (node.Right is not null) queue.Enqueue(node.Right);",
+                 "    }",
+                 "}"},
+                {{B::EnqueueRoot, 4}, {B::DequeueNode, 7}, {B::VisitNode, 8},
+                 {B::EnqueueLeft, 9}, {B::EnqueueRight, 10}, {B::TreeWalkDone, 5}}};
+    case B::TypeScript:
+        return ts;
+    case B::JavaScript:
+        return untyped(ts, "function bfs(root, visit) {",
+                       {{2, "  const queue = [root];"}, {4, "    const node = queue.shift();"}});
+    case B::Rust:
+        return {{"use std::collections::VecDeque;",
+                 "",
+                 "struct Node {",
+                 "    value: i32,",
+                 "    left: Option<usize>,",
+                 "    right: Option<usize>,",
+                 "}",
+                 "",
+                 "fn bfs(nodes: &[Node], root: Option<usize>, mut visit: impl FnMut(i32)) {",
+                 "    let Some(root) = root else { return };",
+                 "    let mut queue = VecDeque::from([root]);",
+                 "    while let Some(index) = queue.pop_front() {",
+                 "        let node = &nodes[index];",
+                 "        visit(node.value);",
+                 "        if let Some(left) = node.left {",
+                 "            queue.push_back(left);",
+                 "        }",
+                 "        if let Some(right) = node.right {",
+                 "            queue.push_back(right);",
+                 "        }",
+                 "    }",
+                 "}"},
+                {{B::EnqueueRoot, 10}, {B::DequeueNode, 11}, {B::VisitNode, 13},
+                 {B::EnqueueLeft, 15}, {B::EnqueueRight, 18}, {B::TreeWalkDone, 11}}};
+    }
+    return {};
+}
+
+Listing depthFirst(int language) {
+    using B = Backend;
+    const Listing ts{{"function dfs(node: TreeNode | null, visit: (value: number) => void): void {",
+                      "  if (node === null) return;",
+                      "  visit(node.value);",
+                      "  dfs(node.left, visit);",
+                      "  dfs(node.right, visit);",
+                      "}"},
+                     {{B::CallNode, 0}, {B::VisitNode, 2}, {B::CallLeft, 3},
+                      {B::CallRight, 4}, {B::ReturnNode, 5}, {B::TreeWalkDone, 5}}};
+    switch (language) {
+    case B::Python:
+        return {{"def dfs(node, visit):",
+                 "    if node is None:",
+                 "        return",
+                 "    visit(node.value)",
+                 "    dfs(node.left, visit)",
+                 "    dfs(node.right, visit)",
+                 "    return"},
+                {{B::CallNode, 0}, {B::VisitNode, 3}, {B::CallLeft, 4},
+                 {B::CallRight, 5}, {B::ReturnNode, 6}, {B::TreeWalkDone, 6}}};
+    case B::CSharp:
+        return {{"static void Dfs(Node? node, Action<int> visit)",
+                 "{",
+                 "    if (node is null) return;",
+                 "    visit(node.Value);",
+                 "    Dfs(node.Left, visit);",
+                 "    Dfs(node.Right, visit);",
+                 "}"},
+                {{B::CallNode, 0}, {B::VisitNode, 3}, {B::CallLeft, 4},
+                 {B::CallRight, 5}, {B::ReturnNode, 6}, {B::TreeWalkDone, 6}}};
+    case B::TypeScript:
+        return ts;
+    case B::JavaScript:
+        return untyped(ts, "function dfs(node, visit) {");
+    case B::Rust:
+        return {{"struct Node {",
+                 "    value: i32,",
+                 "    left: Option<usize>,",
+                 "    right: Option<usize>,",
+                 "}",
+                 "",
+                 "fn dfs(nodes: &[Node], index: Option<usize>, visit: &mut impl FnMut(i32)) {",
+                 "    let Some(index) = index else { return };",
+                 "    let node = &nodes[index];",
+                 "    visit(node.value);",
+                 "    dfs(nodes, node.left, visit);",
+                 "    dfs(nodes, node.right, visit);",
+                 "}"},
+                {{B::CallNode, 6}, {B::VisitNode, 9}, {B::CallLeft, 10},
+                 {B::CallRight, 11}, {B::ReturnNode, 12}, {B::TreeWalkDone, 12}}};
+    }
+    return {};
+}
+
 } // namespace
 
 Listing Backend::listing(int algorithm, int language) {
@@ -592,6 +728,8 @@ Listing Backend::listing(int algorithm, int language) {
     case Quick: return quick(language);
     case BinarySearch: return binarySearch(language);
     case Morris: return morris(language);
+    case BreadthFirst: return breadthFirst(language);
+    case DepthFirst: return depthFirst(language);
     }
     return {};
 }

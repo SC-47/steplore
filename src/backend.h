@@ -23,6 +23,7 @@ struct TraceStep {
     QList<int> treeLeft;
     QList<int> treeRight;
     QList<int> output;
+    QList<int> waiting; // Node indices, from queue front to back or stack bottom to top.
     int treeCurrent = -1;
     int treePredecessor = -1;
 };
@@ -53,6 +54,7 @@ class Backend : public QObject {
     Q_PROPERTY(QList<int> treeLeft READ treeLeft NOTIFY dataChanged)
     Q_PROPERTY(QList<int> treeRight READ treeRight NOTIFY stepChanged)
     Q_PROPERTY(QList<int> originalRight READ originalRight NOTIFY dataChanged)
+    Q_PROPERTY(QList<int> waiting READ waiting NOTIFY stepChanged)
     Q_PROPERTY(QList<int> output READ output NOTIFY stepChanged)
     Q_PROPERTY(int treeCurrent READ treeCurrent NOTIFY stepChanged)
     Q_PROPERTY(int treePredecessor READ treePredecessor NOTIFY stepChanged)
@@ -69,14 +71,15 @@ class Backend : public QObject {
 public:
     // Main.qml follows this order in both views.
     enum Language { Python, CSharp, TypeScript, JavaScript, Rust, LanguageCount };
-    enum Algorithm { NoAlgorithm = -1, Bubble, Selection, Insertion, Merge, Quick, BinarySearch, Morris, AlgorithmCount };
+    enum Algorithm { NoAlgorithm = -1, Bubble, Selection, Insertion, Merge, Quick, BinarySearch, Morris, BreadthFirst, DepthFirst, AlgorithmCount };
     enum class TreeShape { Balanced, LeftChain, RightChain, Zigzag, LeftHeavy, RightHeavy, Irregular, Count };
     enum Mark { Plain, Comparing, Writing, Sorted, Pivot, Dimmed };
     enum Note {
         Start, Compare, Swap, Done, Smallest, InPlace, TakeKey, Shift, InsertKey, Split, WriteBack,
         ChoosePivot, PlacePivot, Look, GoRight, GoLeft, Found, NotFound, ReadValue, RunFinished, RunStopped,
         FindPredecessor, CheckPredecessor, CreateThread, RemoveThread, VisitWithoutLeft, VisitAfterLeft,
-        FollowThread, TraversalDone
+        FollowThread, TraversalDone, EnqueueRoot, DequeueNode, VisitNode, EnqueueLeft, EnqueueRight,
+        CallNode, CallLeft, CallRight, ReturnNode, TreeWalkDone
     };
 
     // The language picked is remembered in settingsFile, when there is one.
@@ -99,6 +102,7 @@ public:
     QList<int> treeLeft() const { return m_steps.value(0).treeLeft; }
     QList<int> treeRight() const { return current().treeRight; }
     QList<int> originalRight() const { return m_steps.value(0).treeRight; }
+    QList<int> waiting() const { return current().waiting; }
     QList<int> output() const { return current().output; }
     int treeCurrent() const { return current().treeCurrent; }
     int treePredecessor() const { return current().treePredecessor; }
@@ -132,9 +136,10 @@ public:
     static Listing listing(int algorithm, int language);
     static QString languageKey(int language);
     static bool supportsPractice(int algorithm) {
-        return algorithm >= 0 && algorithm < AlgorithmCount && algorithm != Morris;
+        return algorithm >= 0 && algorithm < Morris;
     }
     static QList<TraceStep> trace(int algorithm, const QList<int> &values, int target);
+    static QList<TraceStep> traceTree(int algorithm, TreeShape shape, QRandomGenerator &random);
     static QList<TraceStep> traceMorris(TreeShape shape, QRandomGenerator &random);
     static QList<int> randomInput(int algorithm, int *target = nullptr);
 
@@ -159,7 +164,7 @@ private:
     Listing m_listing;
     QList<int> m_data;
     QList<int> m_sorted;
-    TraceStep m_morrisTree;
+    TraceStep m_tree;
     int m_target = -1;
     QList<TraceStep> m_steps;
     int m_step = 0;

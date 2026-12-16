@@ -270,7 +270,15 @@ ApplicationWindow {
           best: "O(1)", average: "O(log n)", worst: "O(log n)", space: "O(1)" },
         { name: qsTr("Morris traversal"),
           idea: qsTr("Visit the tree in inorder by borrowing empty right links to return from left subtrees."),
-          best: "O(n)", average: "O(n)", worst: "O(n)", space: "O(1)" }
+          best: "O(n)", average: "O(n)", worst: "O(n)", space: "O(1)" },
+        { name: qsTr("Breadth-first search"), waiting: "queue",
+          idea: qsTr("Use a queue to visit one level at a time, from left to right."),
+          best: "O(n)", average: "O(n)", worst: "O(n)",
+          space: qsTr("O(w), w = widest level (worst O(n))") },
+        { name: qsTr("Depth-first search"), waiting: "stack",
+          idea: qsTr("Visit each node before its children. Calls on empty children return immediately."),
+          best: "O(n)", average: "O(n)", worst: "O(n)",
+          space: qsTr("O(h), h = tree height (worst O(n))") }
     ].map((entry, index) => Object.assign(entry, backend.algorithmInfo(index), { index: index }))
     // In the order of Backend::Language. Names of languages stay as they are.
     readonly property var languages: ["Python", "C#", "TypeScript", "JavaScript", "Rust"]
@@ -333,6 +341,18 @@ ApplicationWindow {
         case 26: return qsTr("%1’s left subtree is done. Visit %1, then follow its right link.").arg(a)
         case 27: return qsTr("Follow the thread from %1 back to %2.").arg(a).arg(b)
         case 28: return qsTr("Inorder traversal complete. The original tree is restored.")
+        case 29: return qsTr("Put the root %1 in the queue.").arg(a)
+        case 30: return qsTr("Take %1 from the front of the queue.").arg(a)
+        case 31: return qsTr("Visit %1 and add it to the output.").arg(a)
+        case 32: return qsTr("Put %1’s left child, %2, at the back of the queue.").arg(a).arg(b)
+        case 33: return qsTr("Put %1’s right child, %2, at the back of the queue.").arg(a).arg(b)
+        case 34: return qsTr("Start the call for %1 and push it onto the stack.").arg(a)
+        case 35: return qsTr("Call DFS on %1’s left child, %2.").arg(a).arg(b)
+        case 36: return qsTr("Call DFS on %1’s right child, %2.").arg(a).arg(b)
+        case 37: return player.treeCurrent < 0
+            ? qsTr("Return from the root call for %1.").arg(a)
+            : qsTr("Return from %1 to its caller, %2.").arg(a).arg(b)
+        case 38: return qsTr("Traversal complete.")
         }
         return ""
     }
@@ -861,7 +881,10 @@ ApplicationWindow {
                         Loader {
                             anchors.fill: parent
                             active: win.treeDemo
-                            sourceComponent: TraversalTree { player: win.player }
+                            sourceComponent: TraversalTree {
+                                player: win.player
+                                waitingStructure: win.currentAlgorithm?.waiting ?? ""
+                            }
                         }
                     }
 
