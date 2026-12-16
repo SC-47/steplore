@@ -10,7 +10,7 @@ Steplore runs an algorithm on sixteen numbers and shows every step: the bars are
 
 It covers bubble sort, selection sort, insertion sort, merge sort, quick sort, and binary search. Every sort gets the same numbers, so their comparison and write counts can be compared. Each one shows its best, average, and worst time and the extra space it needs.
 
-The tree traversal demos share a binary search tree. Morris traversal uses temporary threads to visit it in order, breadth-first search uses a queue to visit it level by level, and recursive depth-first search visits it in preorder. Press **R** or click **Shuffle** to try a different tree shape.
+The tree traversal demos share a binary search tree. Morris traversal uses temporary threads to visit it in order, breadth-first search uses a queue to visit it level by level, and depth-first search uses a stack to visit it in preorder. Press **R** or click **Shuffle** to try a different tree shape.
 
 The code is shown in Python, C#, TypeScript, JavaScript, or Rust, each written to its own conventions. Python is the default. Switching language keeps the run where it is, so the same step can be read in each, and the choice is remembered.
 

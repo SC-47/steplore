@@ -79,7 +79,7 @@ public:
         ChoosePivot, PlacePivot, Look, GoRight, GoLeft, Found, NotFound, ReadValue, RunFinished, RunStopped,
         FindPredecessor, CheckPredecessor, CreateThread, RemoveThread, VisitWithoutLeft, VisitAfterLeft,
         FollowThread, TraversalDone, EnqueueRoot, DequeueNode, VisitNode, EnqueueLeft, EnqueueRight,
-        CallNode, CallLeft, CallRight, ReturnNode, TreeWalkDone
+        PushRoot, PopNode, PushRight, PushLeft, TreeWalkDone
     };
 
     // The language picked is remembered in settingsFile, when there is one.

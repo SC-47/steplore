@@ -275,7 +275,7 @@ ApplicationWindow {
           best: "O(n)", average: "O(n)", worst: "O(n)",
           space: qsTr("O(w), w = widest level (worst O(n))") },
         { name: qsTr("Depth-first search"), waiting: "stack",
-          idea: qsTr("Visit each node before its children. Calls on empty children return immediately."),
+          idea: qsTr("Use a stack for preorder. Put the right child in first so the left child comes out first."),
           best: "O(n)", average: "O(n)", worst: "O(n)",
           space: qsTr("O(h), h = tree height (worst O(n))") }
     ].map((entry, index) => Object.assign(entry, backend.algorithmInfo(index), { index: index }))
@@ -345,12 +345,10 @@ ApplicationWindow {
         case 31: return qsTr("Visit %1 and add it to the output.").arg(a)
         case 32: return qsTr("Put %1’s left child, %2, at the back of the queue.").arg(a).arg(b)
         case 33: return qsTr("Put %1’s right child, %2, at the back of the queue.").arg(a).arg(b)
-        case 34: return qsTr("Start the call for %1 and push it onto the stack.").arg(a)
-        case 35: return qsTr("Call DFS on %1’s left child, %2.").arg(a).arg(b)
-        case 36: return qsTr("Call DFS on %1’s right child, %2.").arg(a).arg(b)
-        case 37: return player.treeCurrent < 0
-            ? qsTr("Return from the root call for %1.").arg(a)
-            : qsTr("Return from %1 to its caller, %2.").arg(a).arg(b)
+        case 34: return qsTr("Put the root %1 on the stack.").arg(a)
+        case 35: return qsTr("Take %1 from the top of the stack.").arg(a)
+        case 36: return qsTr("Put %1’s right child, %2, on the stack.").arg(a).arg(b)
+        case 37: return qsTr("Put %1’s left child, %2, on the stack.").arg(a).arg(b)
         case 38: return qsTr("Traversal complete.")
         }
         return ""

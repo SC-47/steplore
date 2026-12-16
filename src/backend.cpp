@@ -319,7 +319,7 @@ QList<TraceStep> morrisTraversal(TraceStep frame) {
     return steps;
 }
 
-// Breadth-first and recursive depth-first steps map their notes directly to listing lines.
+// Breadth-first and depth-first steps map their notes directly to listing lines.
 struct TreeRecorder {
     TraceStep frame;
     QList<TraceStep> steps;
@@ -360,27 +360,25 @@ void breadthFirst(TreeRecorder &r) {
     }
 }
 
-void depthFirst(TreeRecorder &r, int node) {
-    if (node < 0)
-        return;
+void depthFirst(TreeRecorder &r) {
     auto &stack = r.frame.waiting;
-    stack << node;
-    r.record(Backend::CallNode, node);
-    r.visit(node);
-
-    // Empty-child calls return immediately, between recorded steps.
-    const int left = r.frame.treeLeft.at(node);
-    if (left >= 0)
-        r.record(Backend::CallLeft, node, node, left);
-    depthFirst(r, left);
-    const int right = r.frame.treeRight.at(node);
-    if (right >= 0)
-        r.record(Backend::CallRight, node, node, right);
-    depthFirst(r, right);
-
-    stack.removeLast();
-    const int caller = stack.isEmpty() ? -1 : stack.last();
-    r.record(Backend::ReturnNode, caller, node, caller);
+    stack << 0;
+    r.record(Backend::PushRoot, -1, 0);
+    while (!stack.isEmpty()) {
+        const int node = stack.takeLast();
+        r.record(Backend::PopNode, node);
+        r.visit(node);
+        const int right = r.frame.treeRight.at(node);
+        const int left = r.frame.treeLeft.at(node);
+        if (right >= 0) {
+            stack << right;
+            r.record(Backend::PushRight, node, node, right);
+        }
+        if (left >= 0) {
+            stack << left;
+            r.record(Backend::PushLeft, node, node, left);
+        }
+    }
 }
 
 bool isTreeDemo(int algorithm) {
@@ -397,7 +395,7 @@ QList<TraceStep> treeTraversal(int algorithm, TraceStep tree) {
         if (algorithm == Backend::BreadthFirst)
             breadthFirst(recorder);
         else
-            depthFirst(recorder, 0);
+            depthFirst(recorder);
         recorder.record(Backend::TreeWalkDone);
         return recorder.steps;
     }
@@ -459,7 +457,7 @@ QVariantMap Backend::algorithmInfo(int algorithm) const {
         description = tr("Visit a tree level by level with a queue in O(n) time.");
         break;
     case DepthFirst:
-        description = tr("Visit a tree in preorder using recursion in O(n) time.");
+        description = tr("Visit a tree in preorder using a stack in O(n) time.");
         break;
     default:
         return {};

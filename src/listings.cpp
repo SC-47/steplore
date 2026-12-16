@@ -664,39 +664,54 @@ Listing breadthFirst(int language) {
 
 Listing depthFirst(int language) {
     using B = Backend;
-    const Listing ts{{"function dfs(node: TreeNode | null, visit: (value: number) => void): void {",
-                      "  if (node === null) return;",
-                      "  visit(node.value);",
-                      "  dfs(node.left, visit);",
-                      "  dfs(node.right, visit);",
+    const Listing ts{{"function dfs(root: TreeNode | null, visit: (value: number) => void): void {",
+                      "  if (root === null) return;",
+                      "  const stack: TreeNode[] = [root];",
+                      "  while (stack.length > 0) {",
+                      "    const node = stack.pop()!;",
+                      "    visit(node.value);",
+                      "    if (node.right !== null) stack.push(node.right);",
+                      "    if (node.left !== null) stack.push(node.left);",
+                      "  }",
                       "}"},
-                     {{B::CallNode, 0}, {B::VisitNode, 2}, {B::CallLeft, 3},
-                      {B::CallRight, 4}, {B::ReturnNode, 5}, {B::TreeWalkDone, 5}}};
+                     {{B::PushRoot, 2}, {B::PopNode, 4}, {B::VisitNode, 5},
+                      {B::PushRight, 6}, {B::PushLeft, 7}, {B::TreeWalkDone, 3}}};
     switch (language) {
     case B::Python:
-        return {{"def dfs(node, visit):",
-                 "    if node is None:",
+        return {{"def dfs(root, visit):",
+                 "    if root is None:",
                  "        return",
-                 "    visit(node.value)",
-                 "    dfs(node.left, visit)",
-                 "    dfs(node.right, visit)",
-                 "    return"},
-                {{B::CallNode, 0}, {B::VisitNode, 3}, {B::CallLeft, 4},
-                 {B::CallRight, 5}, {B::ReturnNode, 6}, {B::TreeWalkDone, 6}}};
+                 "    stack = [root]",
+                 "    while stack:",
+                 "        node = stack.pop()",
+                 "        visit(node.value)",
+                 "        if node.right is not None:",
+                 "            stack.append(node.right)",
+                 "        if node.left is not None:",
+                 "            stack.append(node.left)"},
+                {{B::PushRoot, 3}, {B::PopNode, 5}, {B::VisitNode, 6},
+                 {B::PushRight, 8}, {B::PushLeft, 10}, {B::TreeWalkDone, 4}}};
     case B::CSharp:
-        return {{"static void Dfs(Node? node, Action<int> visit)",
+        return {{"static void Dfs(Node? root, Action<int> visit)",
                  "{",
-                 "    if (node is null) return;",
-                 "    visit(node.Value);",
-                 "    Dfs(node.Left, visit);",
-                 "    Dfs(node.Right, visit);",
+                 "    if (root is null) return;",
+                 "    var stack = new Stack<Node>();",
+                 "    stack.Push(root);",
+                 "    while (stack.Count > 0)",
+                 "    {",
+                 "        var node = stack.Pop();",
+                 "        visit(node.Value);",
+                 "        if (node.Right is not null) stack.Push(node.Right);",
+                 "        if (node.Left is not null) stack.Push(node.Left);",
+                 "    }",
                  "}"},
-                {{B::CallNode, 0}, {B::VisitNode, 3}, {B::CallLeft, 4},
-                 {B::CallRight, 5}, {B::ReturnNode, 6}, {B::TreeWalkDone, 6}}};
+                {{B::PushRoot, 4}, {B::PopNode, 7}, {B::VisitNode, 8},
+                 {B::PushRight, 9}, {B::PushLeft, 10}, {B::TreeWalkDone, 5}}};
     case B::TypeScript:
         return ts;
     case B::JavaScript:
-        return untyped(ts, "function dfs(node, visit) {");
+        return untyped(ts, "function dfs(root, visit) {",
+                       {{2, "  const stack = [root];"}, {4, "    const node = stack.pop();"}});
     case B::Rust:
         return {{"struct Node {",
                  "    value: i32,",
@@ -704,15 +719,22 @@ Listing depthFirst(int language) {
                  "    right: Option<usize>,",
                  "}",
                  "",
-                 "fn dfs(nodes: &[Node], index: Option<usize>, visit: &mut impl FnMut(i32)) {",
-                 "    let Some(index) = index else { return };",
-                 "    let node = &nodes[index];",
-                 "    visit(node.value);",
-                 "    dfs(nodes, node.left, visit);",
-                 "    dfs(nodes, node.right, visit);",
+                 "fn dfs(nodes: &[Node], root: Option<usize>, mut visit: impl FnMut(i32)) {",
+                 "    let Some(root) = root else { return };",
+                 "    let mut stack = vec![root];",
+                 "    while let Some(index) = stack.pop() {",
+                 "        let node = &nodes[index];",
+                 "        visit(node.value);",
+                 "        if let Some(right) = node.right {",
+                 "            stack.push(right);",
+                 "        }",
+                 "        if let Some(left) = node.left {",
+                 "            stack.push(left);",
+                 "        }",
+                 "    }",
                  "}"},
-                {{B::CallNode, 6}, {B::VisitNode, 9}, {B::CallLeft, 10},
-                 {B::CallRight, 11}, {B::ReturnNode, 12}, {B::TreeWalkDone, 12}}};
+                {{B::PushRoot, 8}, {B::PopNode, 9}, {B::VisitNode, 11},
+                 {B::PushRight, 13}, {B::PushLeft, 16}, {B::TreeWalkDone, 9}}};
     }
     return {};
 }

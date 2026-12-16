@@ -184,7 +184,7 @@ ColumnLayout {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: -queueSlot.height
             width: Math.max(stackTitle.implicitWidth, stackTop.implicitWidth, 48)
-            readonly property int frameCount: diagram.positions.maxDepth + 1
+            readonly property int capacity: diagram.positions.maxDepth + 1
 
             Column {
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -193,7 +193,7 @@ ColumnLayout {
                 Label {
                     id: stackTitle
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("CALL STACK")
+                    text: qsTr("STACK")
                     font.pixelSize: tree.textSize
                     font.bold: true
                 }
@@ -201,7 +201,7 @@ ColumnLayout {
                 Label {
                     id: stackTop
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTr("Top frame")
+                    text: qsTr("Top")
                     font.pixelSize: tree.textSize
                     opacity: 0.7
                 }
@@ -211,7 +211,7 @@ ColumnLayout {
                     delegate: WaitingNode {
                         anchors.horizontalCenter: parent.horizontalCenter
                         height: Math.max(1, Math.min(28,
-                            Math.floor((stack.height - stackTitle.height - stackTop.height - 1) / stack.frameCount) - 1))
+                            Math.floor((stack.height - stackTitle.height - stackTop.height - 1) / stack.capacity) - 1))
                     }
                 }
             }
@@ -293,7 +293,7 @@ ColumnLayout {
                     model: [{ color: theme.accent, name: qsTr("Current node") }].concat(
                         legend.modelData ? [
                             { color: tree.waitingColor, name: legend.modelData === "queue"
-                                ? qsTr("In queue") : qsTr("On call stack") }
+                                ? qsTr("In queue") : qsTr("In stack") }
                         ] : [
                             { color: theme.colors.magenta, name: qsTr("Predecessor candidate") },
                             { color: diagram.threadColor, name: qsTr("Temporary thread") }
