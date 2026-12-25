@@ -1,6 +1,9 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file>BrowseEntry.qml</file>
+        <file>HelpPopup.qml</file>
+        <file>Pill.qml</file>
         <file>TraversalTree.qml</file>
         <file alias="PlaygroundRunner.cs">PlaygroundRunner.cs</file>
         <file>PlaygroundRunner.py</file>
