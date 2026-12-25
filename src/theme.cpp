@@ -166,21 +166,6 @@ Theme::Palette Theme::readThemeColors(const QString &path) {
     return palette;
 }
 
-QColor Theme::color(const QString &key) const {
-    if (const auto it = m_colors.constFind(key); it != m_colors.constEnd())
-        return *it;
-    return fallbackColors().value(key, fallbackColors().value("foreground"));
-}
-
-QVariantMap Theme::colors() const {
-    QVariantMap colors;
-    for (auto it = fallbackColors().begin(); it != fallbackColors().end(); ++it)
-        colors.insert(it.key(), it.value());
-    for (auto it = m_colors.begin(); it != m_colors.end(); ++it)
-        colors.insert(it.key(), it.value());
-    return colors;
-}
-
 // Black or white, whichever reads on the accent (WCAG relative luminance).
 QColor Theme::accentForeground() const {
     return luminance(accent()) > .179 ? QColor("black") : QColor("white");
@@ -205,9 +190,13 @@ void Theme::reload() {
             m_watcher.addPath(path);
 
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
-    const bool light = palette.colors.isEmpty() ? false : palette.light;
-    if (palette.colors != m_colors || light != m_light) {
-        m_colors = palette.colors;
+    const bool light = !palette.colors.isEmpty() && palette.light;
+    QVariantMap colors;
+    for (const auto &source : {fallbackColors(), palette.colors})
+        for (auto it = source.begin(); it != source.end(); ++it)
+            colors.insert(it.key(), it.value());
+    if (colors != m_colors || light != m_light) {
+        m_colors = colors;
         m_light = light;
         emit changed();
     }

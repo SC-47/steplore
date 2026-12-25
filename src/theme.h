@@ -31,7 +31,7 @@ public:
     QColor accentForeground() const;
     QColor background() const { return color("background"); }
     QColor foreground() const { return color("foreground"); }
-    QVariantMap colors() const;
+    QVariantMap colors() const { return m_colors; }
     bool light() const { return m_light; }
     int radius() const { return m_radius; }
 
@@ -45,12 +45,13 @@ signals:
     void changed();
 
 private:
-    QColor color(const QString &key) const;
+    QColor color(const QString &key) const { return m_colors.value(key).value<QColor>(); }
     void reload();
     void refreshRounding();
 
     QString m_directory;
-    QHash<QString, QColor> m_colors;
+    // The theme's colors over the fallbacks, so every fallback key is there.
+    QVariantMap m_colors;
     bool m_light = false;
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;

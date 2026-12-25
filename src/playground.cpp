@@ -63,6 +63,9 @@ Playground::Playground(QObject *parent, const QString &settingsFile)
     m_process.setChildProcessModifier([] { ::setsid(); });
     m_timeout.setSingleShot(true);
     connect(&m_timeout, &QTimer::timeout, this, [this] { interrupt(tr("The run timed out.")); });
+    m_draftDelay.setSingleShot(true);
+    m_draftDelay.setInterval(500);
+    connect(&m_draftDelay, &QTimer::timeout, this, &Playground::saveDraft);
     connect(&m_process, &QProcess::readyRead, this, &Playground::readOutput);
     connect(&m_process, &QProcess::finished, this, &Playground::processFinished);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -75,6 +78,7 @@ Playground::Playground(QObject *parent, const QString &settingsFile)
 }
 
 Playground::~Playground() {
+    saveDraft();
     if (m_process.state() != QProcess::NotRunning) {
         m_process.disconnect(this);
         terminate(m_process);
@@ -102,6 +106,7 @@ void Playground::select(int algorithm, int language) {
         || (algorithm == m_algorithm && language == m_language))
         return;
 
+    saveDraft();
     const bool changedAlgorithm = algorithm != m_algorithm;
     m_algorithm = algorithm;
     m_language = language;
@@ -124,7 +129,6 @@ void Playground::select(int algorithm, int language) {
     }
     m_source = m_settingsFile.isEmpty() ? starter
         : QSettings(m_settingsFile, QSettings::IniFormat).value(draftKey(), starter).toString();
-    m_player.setAlgorithm(algorithm);
     clearResult();
     if (changedAlgorithm)
         emit inputChanged();
@@ -136,11 +140,21 @@ void Playground::setSource(const QString &source) {
     if (busy() || source == m_source)
         return;
     m_source = source;
-    if (!m_settingsFile.isEmpty())
-        QSettings(m_settingsFile, QSettings::IniFormat).setValue(draftKey(), source);
+    if (!m_settingsFile.isEmpty()) {
+        m_draftUnsaved = true;
+        m_draftDelay.start();
+    }
     if (!m_summary.isEmpty())
         clearResult();
     emit sourceChanged();
+}
+
+// Saving syncs the settings file to disk, so it waits for a pause in the typing.
+void Playground::saveDraft() {
+    if (!m_draftUnsaved)
+        return;
+    m_draftUnsaved = false;
+    QSettings(m_settingsFile, QSettings::IniFormat).setValue(draftKey(), m_source);
 }
 
 QString Playground::example() const {
@@ -198,6 +212,8 @@ void Playground::shuffle() {
 void Playground::run(const QString &input, const QString &target) {
     if (busy())
         return;
+    // The code about to run could take the app down with it.
+    saveDraft();
     m_diagnostics.clear();
     m_errorLine = 0;
     m_interruption.clear();
@@ -208,18 +224,14 @@ void Playground::run(const QString &input, const QString &target) {
         return;
     }
     static const QRegularExpression separator("[,\\s]+");
-    const QStringList fields = input.split(separator, Qt::SkipEmptyParts);
     QList<int> values;
-    for (const QString &field : fields) {
+    bool integers = true;
+    for (const QString &field : input.split(separator, Qt::SkipEmptyParts)) {
         bool ok;
-        const int value = field.toInt(&ok);
-        if (!ok) {
-            finish(tr("Enter up to 32 integers separated by commas or spaces."));
-            return;
-        }
-        values << value;
+        values << field.toInt(&ok);
+        integers &= ok;
     }
-    if (values.size() > 32) {
+    if (!integers || values.size() > 32) {
         finish(tr("Enter up to 32 integers separated by commas or spaces."));
         return;
     }
@@ -238,44 +250,34 @@ void Playground::run(const QString &input, const QString &target) {
 
     const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     const QString home = QDir::homePath();
-    QString compiler;
+    QString missing;
     switch (m_language) {
     case Backend::CSharp:
         m_tool = executable("dotnet", data + "/mise/dotnet-root/dotnet");
-        if (m_tool.isEmpty()) {
-            finish(tr("Install the .NET SDK (8 or later) to run C#."));
-            return;
-        }
+        missing = tr("Install the .NET SDK (8 or later) to run C#.");
         break;
     case Backend::Python:
         m_tool = executable("python3");
-        if (m_tool.isEmpty()) {
-            finish(tr("Install Python 3 to run Python."));
-            return;
-        }
+        missing = tr("Install Python 3 to run Python.");
         break;
     case Backend::TypeScript:
     case Backend::JavaScript:
         m_tool = executable("node", data + "/mise/installs/node/latest/bin/node");
-        if (m_tool.isEmpty()) {
-            finish(tr("Install Node.js to run JavaScript or TypeScript."));
-            return;
-        }
-        if (m_language == Backend::TypeScript) {
-            compiler = executable("tsc", home + "/.local/bin/tsc");
-            if (compiler.isEmpty()) {
-                finish(tr("Install the TypeScript compiler (tsc) to run TypeScript."));
-                return;
-            }
-        }
+        missing = tr("Install Node.js to run JavaScript or TypeScript.");
         break;
     case Backend::Rust:
         m_tool = executable("rustc", home + "/.cargo/bin/rustc");
-        if (m_tool.isEmpty()) {
-            finish(tr("Install rustc to run Rust."));
-            return;
-        }
+        missing = tr("Install rustc to run Rust.");
         break;
+    }
+    QString compiler = m_tool;
+    if (!m_tool.isEmpty() && m_language == Backend::TypeScript) {
+        compiler = executable("tsc", home + "/.local/bin/tsc");
+        missing = tr("Install the TypeScript compiler (tsc) to run TypeScript.");
+    }
+    if (compiler.isEmpty()) {
+        finish(missing);
+        return;
     }
 
     m_directory = std::make_unique<QTemporaryDir>();
@@ -365,7 +367,6 @@ void Playground::buildCSharp(const QString &framework) {
 
 void Playground::buildSubmission(const QString &compiler) {
     const QString path = m_directory->path() + "/";
-    QString program = m_tool;
     QStringList arguments;
     if (m_language == Backend::Python) {
         if (writeFile(path + "Submission.py", m_source.toUtf8())
@@ -389,7 +390,6 @@ void Playground::buildSubmission(const QString &compiler) {
         const QString source = m_source + "\nexport { " + methodName() + " };\n";
         if (writeFile(path + filename, source.toUtf8()) && copyResource("mjs", path + "Runner.mjs")) {
             if (typed) {
-                program = compiler;
                 arguments = {"--strict", "--target", "ES2022", "--module", "NodeNext",
                              "--pretty", "false", "--noEmitOnError", "--sourceMap", filename};
             } else {
@@ -401,7 +401,7 @@ void Playground::buildSubmission(const QString &compiler) {
         finish(tr("Could not write the build files."));
         return;
     }
-    start(Build, program, arguments, 45000);
+    start(Build, compiler, arguments, 45000);
 }
 
 void Playground::execute() {
@@ -447,35 +447,30 @@ void Playground::readErrorLine() {
 void Playground::processFinished(int code, QProcess::ExitStatus status) {
     m_timeout.stop();
     readOutput();
+    const QString output = QString::fromUtf8(m_output).trimmed();
     const bool completed = !code && status == QProcess::NormalExit && m_interruption.isEmpty();
+    const auto fail = [&](const QString &summary) {
+        m_diagnostics = output;
+        if (m_interruption.isEmpty())
+            readErrorLine();
+        finish(m_interruption.isEmpty() ? summary : m_interruption);
+    };
+
     if (m_stage == Execute) {
-        m_diagnostics = QString::fromUtf8(m_output).trimmed();
+        m_diagnostics = output;
         loadRecording(completed);
-        return;
-    }
-    if (!m_interruption.isEmpty()) {
-        m_diagnostics = QString::fromUtf8(m_output).trimmed();
-        finish(m_interruption);
-        return;
-    }
-    if (m_stage == Version) {
+    } else if (m_stage == Version) {
         static const QRegularExpression sdkVersion("^([1-9][0-9]*)\\.", QRegularExpression::MultilineOption);
-        const int major = sdkVersion.match(QString::fromUtf8(m_output)).captured(1).toInt();
-        if (!completed || major < 8) {
-            m_diagnostics = QString::fromUtf8(m_output).trimmed();
-            finish(tr("Install the .NET SDK (8 or later) to run C#."));
-            return;
-        }
-        buildCSharp("net" + QString::number(major) + ".0");
-        return;
+        const int major = sdkVersion.match(output).captured(1).toInt();
+        if (completed && major >= 8)
+            buildCSharp("net" + QString::number(major) + ".0");
+        else
+            fail(tr("Install the .NET SDK (8 or later) to run C#."));
+    } else if (completed) {
+        execute();
+    } else {
+        fail(tr("Compilation failed."));
     }
-    if (!completed) {
-        m_diagnostics = QString::fromUtf8(m_output).trimmed();
-        readErrorLine();
-        finish(tr("Compilation failed."));
-        return;
-    }
-    execute();
 }
 
 void Playground::loadRecording(bool completed) {

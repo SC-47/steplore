@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Test)
 
 # Shared by the app and the tests, so each source compiles once.
 add_library(steplore_core STATIC
@@ -21,7 +21,7 @@ add_library(steplore_core STATIC
   src/translator.cpp src/translator.h)
 target_include_directories(steplore_core PUBLIC src)
 target_link_libraries(steplore_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
+  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2)
 target_compile_options(steplore_core PUBLIC -Wall -Wextra)
 
 add_executable(steplore src/main.cpp src/resources.qrc)

@@ -47,6 +47,7 @@ signals:
 private:
     enum Stage { Idle, Version, Build, Execute };
 
+    void saveDraft();
     void preview();
     void clearResult();
     QString draftKey() const;
@@ -63,12 +64,15 @@ private:
     void finish(const QString &summary);
     void interrupt(const QString &reason);
 
-    Backend m_player;
+    // It only replays recordings, so it never runs an algorithm itself.
+    Backend m_player{nullptr, {}, Backend::NoAlgorithm};
     QProcess m_process;
     QTimer m_timeout;
+    QTimer m_draftDelay;
     std::unique_ptr<QTemporaryDir> m_directory;
     QString m_settingsFile;
     QString m_source;
+    bool m_draftUnsaved = false;
     QString m_tool;
     QString m_summary;
     QString m_diagnostics;
