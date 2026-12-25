@@ -62,7 +62,6 @@ class Backend : public QObject {
     Q_PROPERTY(int note READ note NOTIFY stepChanged)
     Q_PROPERTY(int noteA READ noteA NOTIFY stepChanged)
     Q_PROPERTY(int noteB READ noteB NOTIFY stepChanged)
-    Q_PROPERTY(bool finished READ finished NOTIFY stepChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(int speed READ speed WRITE setSpeed NOTIFY speedChanged)
 
