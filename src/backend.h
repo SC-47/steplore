@@ -90,7 +90,8 @@ public:
     int size() const { return current().values.size(); }
     int maxValue() const { return m_maxValue; }
     int minValue() const { return m_minValue; }
-    int target() const { return m_algorithm == BinarySearch ? m_target : -1; }
+    // Without an algorithm of its own, it replays a recording and shows that one's target.
+    int target() const { return m_algorithm == BinarySearch || m_algorithm == NoAlgorithm ? m_target : -1; }
     int stepCount() const { return m_steps.size(); }
     int step() const { return m_step; }
     QList<int> values() const { return current().values; }

@@ -14,6 +14,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QWheelEvent>
@@ -602,6 +603,28 @@ private slots:
         QCOMPARE(playground.source(), QString("csharp draft"));
         playground.select(Backend::Bubble);
         QCOMPARE(playground.source(), QString("python draft"));
+    }
+
+    void playgroundSavesDraftsOnceTypingPauses() {
+        QTemporaryDir dir;
+        const QString settings = dir.filePath("settings.ini");
+        const auto saved = [&](const QString &key) {
+            return QSettings(settings, QSettings::IniFormat).value("playground/" + key).toString();
+        };
+        {
+            Playground playground(nullptr, settings);
+            playground.setSource("first");
+            QCOMPARE(saved("python/BubbleSort"), QString());
+            QTRY_COMPARE(saved("python/BubbleSort"), QString("first"));
+
+            // A draft still waiting is saved when its exercise or the app goes.
+            playground.setSource("second");
+            playground.select(Backend::Merge);
+            QCOMPARE(saved("python/BubbleSort"), QString("second"));
+            playground.setSource("third");
+        }
+        QCOMPARE(saved("python/MergeSort"), QString("third"));
+        QCOMPARE(saved("python/BubbleSort"), QString("second"));
     }
 
     void binarySearchFindsTheTarget() {
